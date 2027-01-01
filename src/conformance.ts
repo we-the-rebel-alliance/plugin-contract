@@ -157,6 +157,17 @@ function entryOptionProblem(directory: string, entry: string): Finding | undefin
   return undefined
 }
 
+/** The specific T1.accounts refusal for an explicitly supplied trusted fixture with no account aliases. */
+function emptyFixtureAccountsFinding(manifest: Manifest, fixture: SyntheticProviderFixture | undefined): Finding | undefined {
+  if (fixture === undefined || manifest.accounts === undefined) return undefined
+  const spec = syntheticFixtureSpec(fixture)
+  if (spec === undefined || (spec.accounts ?? []).length > 0) return undefined
+  return error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
+    path: "fixtures/conformance.json",
+    fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test.",
+  })
+}
+
 /**
  * T1, the host gate: the plugin loads on `host`, every method is a tool and an RPC method with permission
  * `<name>.<method>`, the access levels hold, a non-read method over RPC without an answered ask is refused, and the
@@ -173,6 +184,8 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
   }
   const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture)
   if (suppliedFixtureProblem !== undefined) return [suppliedFixtureProblem]
+  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, options.fixture)
+  if (accountsProblem !== undefined) return [accountsProblem]
   const read = readFixture(directory).fixture
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
   const lazyFindings =
@@ -240,8 +253,15 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   })
   const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
   if (suppliedFixtureProblem !== undefined) {
+    findings.push(suppliedFixtureProblem)
     evidence.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message })
-    return { ok: false, findings: [suppliedFixtureProblem], unproven: [], evidence: evidence.entries }
+    return { ok: false, findings, unproven: [], evidence: evidence.entries }
+  }
+  const accountsProblem = emptyFixtureAccountsFinding(manifest, options.fixture)
+  if (accountsProblem !== undefined) {
+    findings.push(accountsProblem)
+    evidence.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsProblem.message })
+    return { ok: false, findings, unproven: [], evidence: evidence.entries }
   }
 
   findings.push(...declarationFindings(installed.value))

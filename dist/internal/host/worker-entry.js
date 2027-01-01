@@ -25116,7 +25116,7 @@ var SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 function childPath(parent, key) {
   return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`;
 }
-function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
+function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
@@ -25143,7 +25143,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
       if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen);
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys);
     }
     seen.delete(value);
     return;
@@ -25153,12 +25153,12 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
     if (key === "toJSON") invalid(`${where} must not define toJSON`);
-    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
     if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
-    validateJsonData(descriptor.value, childPath(where, key), seen);
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
   }
   seen.delete(value);
 }
@@ -25177,14 +25177,14 @@ function cloneValidated(value) {
   const record3 = {};
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    record3[key] = cloneValidated(descriptor?.value);
+    Object.defineProperty(record3, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true });
   }
   return record3;
 }
-function cloneJson(value, what) {
-  validateJsonData(value, what);
+function cloneJson(value, what, strictPrototypeKeys = false) {
+  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
   const cloned = cloneValidated(value);
-  validateJsonData(cloned, what);
+  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
   return cloned;
 }
 function checkNoRealCredentials(value, where) {

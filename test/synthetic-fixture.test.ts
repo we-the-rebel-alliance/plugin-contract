@@ -71,6 +71,7 @@ interface FixtureOptions {
   readonly label?: string
   readonly options?: Readonly<Record<string, unknown>>
   readonly mcpStatus?: Readonly<Record<string, SyntheticMcpStatus>>
+  readonly extraState?: Readonly<Record<string, unknown>>
 }
 
 /** The trusted provider fixture used by the provider-dependent test plugin. */
@@ -111,6 +112,7 @@ function providerFixture(options: FixtureOptions = {}) {
     ],
     state: {
       label,
+      ...(options.extraState ?? {}),
       messages: [],
       markings: [],
       notes: existingNotes ? [noteBefore] : [],
@@ -492,6 +494,19 @@ describe("the trusted synthetic provider fixture", () => {
     assert.match(toolSecret?.message ?? "", /mcp\.tools names must not contain a real credential/)
     assert.equal(toolSecret?.message.includes(fakeGhToken), false, "credential-shaped MCP tool name is never echoed")
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [{ name: "same_tool" }, { name: "same_tool" }] } }), /mcp\.tools repeats a tool name at index 1/)
+    const providerData = syntheticProviderFixture({
+      plugin: "fixture",
+      state: { projects: [{ id: "P1", prototype: false }], parsed: JSON.parse('{"__proto__":{"kept":true}}') as Record<string, unknown> },
+      inputs: { save: { id: "P1", prototype: false } },
+      mcp: { tools: [{ name: "list_projects", arguments: { prototype: false, constructor: "plain" } }] },
+    })
+    assert.deepEqual(providerData.state["projects"], [{ id: "P1", prototype: false }])
+    assert.equal(Object.hasOwn((providerData.state["projects"] as unknown[])[0] as object, "prototype"), true)
+    assert.equal(Object.hasOwn(providerData.state["parsed"] as object, "__proto__"), true)
+    assert.equal(Object.getPrototypeOf(providerData.state["parsed"]), Object.prototype)
+    assert.equal(({} as Record<string, unknown>)["kept"], undefined, "cloning an own __proto__ key never mutates prototypes")
+    assert.deepEqual(providerData.inputs["save"], { id: "P1", prototype: false })
+    assert.match(JSON.stringify(providerData), /"prototype":false/)
     const frozenInput = Object.freeze({ endpoint: "https://api.frozen.test", nested: Object.freeze({ a: 1 }) })
     const frozenFixture = syntheticProviderFixture({ plugin: "fixture", options: frozenInput })
     assert.equal(frozenFixture.options["endpoint"], "https://api.frozen.test")
@@ -1184,11 +1199,11 @@ describe("the trusted synthetic provider fixture", () => {
     writeFileSync(
       join(directory, "dist", "plugin.js"),
       `import { appendFileSync } from "node:fs"
-appendFileSync(${JSON.stringify(importMarker)}, "import\n")
+appendFileSync(${JSON.stringify(importMarker)}, "import\\n")
 export default {
   id: "fixture",
   async setup(ctx) {
-    appendFileSync(${JSON.stringify(setupMarker)}, "setup\n")
+    appendFileSync(${JSON.stringify(setupMarker)}, "setup\\n")
     await ctx.mcp?.transform?.((editor) => {
       editor?.set?.("fixture", { type: "remote", url: "https://mcp.fixture.example.test/v1/mcp", oauth: { scope: "read write" }, disabled: true })
     })
@@ -1213,6 +1228,86 @@ export default {
     assert.equal(failedEvidence?.status, "failed")
     assert.equal(failedEvidence?.cause, "fixture-invalid")
     assert.equal(failedEvidence?.failureCode, undefined)
+  })
+
+  test("trusted fixture accounts:[] rejects before lazy parity in t1 and runConformance and preserves prior report findings", async () => {
+    const directory = mkdtempSync(join(scratch, "lazy-empty-accounts-"))
+    mkdirSync(join(directory, "dist"), { recursive: true })
+    writeFileSync(join(directory, "package.json"), readFileSync(join(fixtureDirectory, "package.json"), "utf8"))
+    const importMarker = join(directory, "awake-import.marker")
+    const setupMarker = join(directory, "awake-setup.marker")
+    const spec: LazyPluginSpec = {
+      name: "fixture",
+      title: "Fixture",
+      version: "1.0.0",
+      hostRange: "2.6.7",
+      testedHosts: [],
+      via: "mcp",
+      mcpUrl: "https://mcp.fixture.example.test/v1/mcp",
+      mcpOAuth: "client",
+      mcpOAuthConfig: { scope: "read write" },
+      pluginEntry: "./plugin.js",
+    }
+    writeFileSync(join(directory, "dist", "index.js"), buildLazyStubSource(spec), "utf8")
+    writeFileSync(
+      join(directory, "dist", "plugin.js"),
+      `import { appendFileSync } from "node:fs"
+appendFileSync(${JSON.stringify(importMarker)}, "import\\n")
+export default {
+  id: "fixture",
+  async setup(ctx) {
+    appendFileSync(${JSON.stringify(setupMarker)}, "setup\\n")
+    await ctx.mcp?.transform?.((editor) => {
+      editor?.set?.("fixture", { type: "remote", url: "https://mcp.fixture.example.test/v1/mcp", oauth: { scope: "read write" }, disabled: true })
+    })
+  },
+}
+`,
+      "utf8",
+    )
+    const normalFixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", profile: { region: "eu" } }, { alias: "personal", profile: { region: "us" } }],
+    })
+    const normal = await runConformance(directory, { fixture: normalFixture, hosts: [] })
+    assert.equal(normal.findings.some((finding) => finding.id === "T1.accounts" && finding.level === "error"), false, normal.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(existsSync(importMarker), true, "valid accounts still run lazy parity and import the awake entry")
+    assert.equal(existsSync(setupMarker), true, "valid accounts still run lazy parity awake setup")
+    rmSync(importMarker, { force: true })
+    rmSync(setupMarker, { force: true })
+
+    const emptyFixture = syntheticProviderFixture({ plugin: "fixture", accounts: [] })
+    const t1Findings = await t1(directory, "2.6.7", { fixture: emptyFixture })
+    const t1Accounts = t1Findings.find((finding) => finding.id === "T1.accounts" && finding.level === "error")
+    assert.ok(t1Accounts, t1Findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(t1Accounts?.message ?? "", /empty aliases or options cannot prove planning or account probes/)
+    assert.equal(existsSync(importMarker), false, "t1 rejects accounts:[] before awake import")
+    assert.equal(existsSync(setupMarker), false, "t1 rejects accounts:[] before awake setup")
+
+    for (const hosts of [undefined, [] as string[]]) {
+      const report = await runConformance(directory, { ...(hosts === undefined ? {} : { hosts }), fixture: emptyFixture })
+      assert.equal(report.ok, false)
+      assert.ok(report.findings.some((finding) => finding.id === "T1.accounts" && finding.level === "error" && /empty aliases or options cannot prove planning or account probes/.test(finding.message)), report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+      assert.equal(report.evidence?.some((entry) => entry.check === "T1.synthetic-fixture" && entry.status === "measured"), false, "empty accounts never records measured provider-dependency success")
+      const accountsEvidence = (report.evidence ?? []).find((entry) => entry.check === "T1.accounts" && entry.probe === "aliases")
+      assert.equal(accountsEvidence?.status, "failed")
+      assert.equal(accountsEvidence?.cause, "failed-check")
+      assert.equal(existsSync(importMarker), false, "runConformance rejects accounts:[] before awake import")
+      assert.equal(existsSync(setupMarker), false, "runConformance rejects accounts:[] before awake setup")
+    }
+
+    const withMetadata = await runConformance(directory, {
+      hosts: [],
+      fixture: emptyFixture,
+      evidence: { archiveDigest: "sha256:short", ciRun: "bad\nrun" },
+    })
+    const ids = withMetadata.findings.map((finding) => finding.id)
+    assert.ok(ids.includes("evidence.archiveDigest"), JSON.stringify(ids))
+    assert.ok(ids.includes("evidence.ciRun"), JSON.stringify(ids))
+    assert.ok(ids.includes("T1.accounts"), JSON.stringify(ids))
+    assert.equal(withMetadata.evidence?.some((entry) => entry.check === "T1.accounts" && entry.status === "failed"), true)
+    assert.equal(existsSync(importMarker), false)
+    assert.equal(existsSync(setupMarker), false)
   })
 
 describe("provider-dependent conformance with the synthetic fixture adapter", () => {
@@ -1332,7 +1427,11 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       delta: { status: "failed", error: "synthetic failed" },
       epsilon: { status: "needs_auth", error: "synthetic sign-in required" },
     }
-    const fixture = providerFixture({ options: { endpoint, region: "west", endpointConfig: { retries: 2 } }, mcpStatus: statuses })
+    const fixture = providerFixture({
+      options: { endpoint, region: "west", endpointConfig: { retries: 2 } },
+      mcpStatus: statuses,
+      extraState: { projects: [{ id: "P1", prototype: false }] },
+    })
     const manifest = manifestOf(directory)
     const report = await runConformance(directory, { hosts: ["2.6.7"], fixture })
     assert.deepEqual(report.findings.filter((finding) => finding.level === "error"), [], report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
@@ -1360,6 +1459,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     try {
       assert.equal(fresh.failure, undefined, fresh.failure ?? "")
       assert.deepEqual(fresh.synthetic?.options, { endpoint, region: "west", endpointConfig: { retries: 2 } })
+      assert.deepEqual(fresh.synthetic?.state["projects"], [{ id: "P1", prototype: false }])
       assert.deepEqual(fresh.synthetic?.mcpStatus, statuses)
       assert.equal(Object.isFrozen(fresh.synthetic?.options), true, "parent options snapshot root is frozen")
       assert.equal(Object.isFrozen((fresh.synthetic?.options as { readonly endpointConfig?: unknown }).endpointConfig), true, "parent options snapshot nested value is frozen")

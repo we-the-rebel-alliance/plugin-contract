@@ -6,7 +6,7 @@ import {
   syntheticProviderFixture,
   t0,
   t1
-} from "./chunks/chunk-ZE3BF34M.js";
+} from "./chunks/chunk-BCSPUAEO.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
 import "./chunks/chunk-PKCVU5OW.js";

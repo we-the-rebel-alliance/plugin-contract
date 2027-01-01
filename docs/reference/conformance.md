@@ -239,7 +239,9 @@ const report = await runConformance(pluginDir, {
   maps, custom `toJSON`, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol fields and
   real-looking string leaves or keys are refused without echoing secrets. Valid data is cloned and frozen, and included
   in the fixture digest. Reserved authority, execution and prototype keys (`access`, `accounts`, `allowUntestedHost`,
-  `execution`, `__proto__`, `constructor`, `prototype`) are refused.
+  `execution`, `__proto__`, `constructor`, `prototype`) are refused for fixture options and MCP status, while
+  ordinary JSON provider state, inputs and adapter outcomes keep own keys such as `prototype` as data without mutating
+  prototypes.
 - `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
   OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
   `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports

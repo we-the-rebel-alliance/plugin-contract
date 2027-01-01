@@ -2983,7 +2983,7 @@ var SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 function childPath(parent, key) {
   return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`;
 }
-function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
+function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
@@ -3010,7 +3010,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
       if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen);
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys);
     }
     seen.delete(value);
     return;
@@ -3020,12 +3020,12 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
     if (key === "toJSON") invalid(`${where} must not define toJSON`);
-    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
     if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
-    validateJsonData(descriptor.value, childPath(where, key), seen);
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
   }
   seen.delete(value);
 }
@@ -3044,31 +3044,31 @@ function cloneValidated(value) {
   const record = {};
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    record[key] = cloneValidated(descriptor?.value);
+    Object.defineProperty(record, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true });
   }
   return record;
 }
-function cloneJson(value, what) {
-  validateJsonData(value, what);
+function cloneJson(value, what, strictPrototypeKeys = false) {
+  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
   const cloned = cloneValidated(value);
-  validateJsonData(cloned, what);
+  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
   return cloned;
 }
 function checkOptions(value) {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options");
-  validateJsonData(value, "options");
+  validateJsonData(value, "options", /* @__PURE__ */ new WeakSet(), true);
   const ownKeys = Reflect.ownKeys(value);
   for (const key of ownKeys) {
     if (typeof key !== "string") invalid("options must not contain symbol fields");
     if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`);
   }
-  const options = cloneJson(value, "options");
+  const options = cloneJson(value, "options", true);
   checkNoRealCredentials(options, "options");
   return deepFreeze(options);
 }
 function checkMcpStatus(value) {
   if (!plain(value)) invalid("mcpStatus must be a map of server name to MCP status");
-  validateJsonData(value, "mcpStatus");
+  validateJsonData(value, "mcpStatus", /* @__PURE__ */ new WeakSet(), true);
   const statuses = {};
   for (const [name, raw] of Object.entries(value)) {
     if (name === "" || name.trim() === "" || secretKinds(name).length > 0) invalid("mcpStatus must use clean non-empty server names without credentials");
@@ -21614,6 +21614,15 @@ function entryOptionProblem(directory, entry) {
   }
   return void 0;
 }
+function emptyFixtureAccountsFinding(manifest, fixture) {
+  if (fixture === void 0 || manifest.accounts === void 0) return void 0;
+  const spec = syntheticFixtureSpec(fixture);
+  if (spec === void 0 || (spec.accounts ?? []).length > 0) return void 0;
+  return error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
+    path: "fixtures/conformance.json",
+    fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test."
+  });
+}
 async function t1(pluginDir, host, options = {}) {
   const directory = resolve4(pluginDir);
   const installed = readInstalledManifest(directory);
@@ -21624,6 +21633,8 @@ async function t1(pluginDir, host, options = {}) {
   }
   const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture);
   if (suppliedFixtureProblem !== void 0) return [suppliedFixtureProblem];
+  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, options.fixture);
+  if (accountsProblem !== void 0) return [accountsProblem];
   const read = readFixture(directory).fixture;
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
   const lazyFindings = effectiveEntry !== void 0 && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js") ? await lazyStubFindings(directory, effectiveEntry, "dist/index.js", installed.value.manifest) : [];
@@ -21682,8 +21693,15 @@ async function runConformance(pluginDir, options = {}) {
   });
   const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
   if (suppliedFixtureProblem !== void 0) {
+    findings.push(suppliedFixtureProblem);
     evidence2.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message });
-    return { ok: false, findings: [suppliedFixtureProblem], unproven: [], evidence: evidence2.entries };
+    return { ok: false, findings, unproven: [], evidence: evidence2.entries };
+  }
+  const accountsProblem = emptyFixtureAccountsFinding(manifest, options.fixture);
+  if (accountsProblem !== void 0) {
+    findings.push(accountsProblem);
+    evidence2.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsProblem.message });
+    return { ok: false, findings, unproven: [], evidence: evidence2.entries };
   }
   findings.push(...declarationFindings(installed.value));
   findings.push(...optionsFindings(manifest));

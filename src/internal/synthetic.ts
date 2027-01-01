@@ -303,7 +303,7 @@ function childPath(parent: string, key: string): string {
 }
 
 /** Validate ordinary JSON data by descriptors only: no serialization, getters, prototypes, symbols or exotic containers. */
-function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>()): void {
+function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>(), strictPrototypeKeys = false): void {
   if (value === null || typeof value === "string" || typeof value === "boolean") return
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`)
@@ -330,7 +330,7 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
       if (descriptor === undefined) invalid(`${where}[${index}] must not be a sparse array hole`)
       if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`)
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen)
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys)
     }
     seen.delete(value)
     return
@@ -340,12 +340,12 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
     if (key === "toJSON") invalid(`${where} must not define toJSON`)
-    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
     if (descriptor === undefined) continue
     if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
-    validateJsonData(descriptor.value, childPath(where, key), seen)
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys)
   }
   seen.delete(value)
 }
@@ -366,35 +366,35 @@ function cloneValidated<T>(value: unknown): T {
   const record: Record<string, unknown> = {}
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    record[key] = cloneValidated(descriptor?.value)
+    Object.defineProperty(record, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true })
   }
   return record as T
 }
 
 /** Clone ordinary JSON data, refusing values the fixture cannot carry before any serialization or getter runs. */
-function cloneJson<T>(value: T, what: string): T {
-  validateJsonData(value, what)
+function cloneJson<T>(value: T, what: string, strictPrototypeKeys = false): T {
+  validateJsonData(value, what, new WeakSet<object>(), strictPrototypeKeys)
   const cloned = cloneValidated<T>(value)
-  validateJsonData(cloned, what)
+  validateJsonData(cloned, what, new WeakSet<object>(), strictPrototypeKeys)
   return cloned
 }
 
 function checkOptions(value: unknown): Record<string, unknown> {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options")
-  validateJsonData(value, "options")
+  validateJsonData(value, "options", new WeakSet<object>(), true)
   const ownKeys = Reflect.ownKeys(value)
   for (const key of ownKeys) {
     if (typeof key !== "string") invalid("options must not contain symbol fields")
     if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`)
   }
-  const options = cloneJson(value, "options")
+  const options = cloneJson(value, "options", true)
   checkNoRealCredentials(options, "options")
   return deepFreeze(options)
 }
 
 function checkMcpStatus(value: unknown): Record<string, SyntheticMcpStatus> {
   if (!plain(value)) invalid("mcpStatus must be a map of server name to MCP status")
-  validateJsonData(value, "mcpStatus")
+  validateJsonData(value, "mcpStatus", new WeakSet<object>(), true)
   const statuses: Record<string, SyntheticMcpStatus> = {}
   for (const [name, raw] of Object.entries(value)) {
     if (name === "" || name.trim() === "" || secretKinds(name).length > 0) invalid("mcpStatus must use clean non-empty server names without credentials")
