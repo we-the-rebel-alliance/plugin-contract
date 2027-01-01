@@ -28,6 +28,7 @@ import { canonicalJson, type Manifest } from "../../manifest.ts"
 import type { HostRegistration } from "../../register.ts"
 import { secretKinds } from "../secrets.ts"
 import {
+  fixtureOptionsProblems,
   normalizeSyntheticEffect,
   serializeSyntheticFixture,
   SyntheticRuntime,
@@ -399,6 +400,16 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
   const failRun = (entry: string | undefined, failure: string): HostRun => {
     restoreHostState()
     return emptyRun(options, entry, failure)
+  }
+  if (synthetic !== undefined && options.manifest !== undefined) {
+    const effective: Record<string, unknown> = { ...synthetic.options, ...(options.options ?? {}) }
+    if (options.manifest.accounts !== undefined && synthetic.accounts.length > 0) {
+      effective["accounts"] = Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]))
+    }
+    const optionProblems = fixtureOptionsProblems(options.manifest, effective)
+    if (optionProblems.length > 0) {
+      return failRun(undefined, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`)
+    }
   }
 
   let loaded: { readonly entry: string; readonly module: unknown }
@@ -1094,6 +1105,26 @@ function serializeAdapterError(error: unknown): { readonly name: string; readonl
   }
 }
 
+function frozenSnapshotValue<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value
+  if (Array.isArray(value)) return Object.freeze(value.map((item) => frozenSnapshotValue(item))) as T
+  const record: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) record[key] = frozenSnapshotValue((value as Record<string, unknown>)[key])
+  return Object.freeze(record) as T
+}
+
+function detachedWorkerSnapshot(raw: HostWorkerSnapshot): HostWorkerSnapshot {
+  if (raw.synthetic === undefined) return raw
+  return {
+    ...raw,
+    synthetic: {
+      ...raw.synthetic,
+      options: frozenSnapshotValue(raw.synthetic.options),
+      mcpStatus: frozenSnapshotValue(raw.synthetic.mcpStatus),
+    },
+  }
+}
+
 class RemoteSyntheticView implements SyntheticRuntimeView {
   private readonly read: () => SyntheticWorkerSnapshot
   private readonly control: (name: string, args: readonly unknown[]) => Promise<unknown>
@@ -1137,6 +1168,16 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
     }
     if (spec.plugin !== options.pluginId) {
       return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_MISMATCH: the synthetic provider fixture was built for ${spec.plugin}, not ${options.pluginId}. Next step: build it for this plugin.`)
+    }
+    if (options.manifest !== undefined) {
+      const effective: Record<string, unknown> = { ...(spec.options ?? {}), ...(options.options ?? {}) }
+      if (options.manifest.accounts !== undefined && (spec.accounts ?? []).length > 0) {
+        effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
+      }
+      const optionProblems = fixtureOptionsProblems(options.manifest, effective)
+      if (optionProblems.length > 0) {
+        return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`)
+      }
     }
     const bundle = serializeSyntheticFixture(options.fixture)
     serialized = bundle.serialized
@@ -1458,7 +1499,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
       }
       if (type === "ready") {
         if (settled) return
-        const next = message["snapshot"] as HostWorkerSnapshot
+        const next = detachedWorkerSnapshot(message["snapshot"] as HostWorkerSnapshot)
         snapshot = next
         if (next.synthetic !== undefined) {
           const remote = new RemoteSyntheticView(
@@ -1480,7 +1521,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
         if (handler === undefined) return
         pending.delete(id)
         clearTimeout(handler.timer)
-        if (plainPayload(message["snapshot"])) snapshot = message["snapshot"] as unknown as HostWorkerSnapshot
+        if (plainPayload(message["snapshot"])) snapshot = detachedWorkerSnapshot(message["snapshot"] as unknown as HostWorkerSnapshot)
         if (message["ok"] === true) handler.resolve(message["value"])
         else {
           const error = plainPayload(message["error"]) ? message["error"] : undefined

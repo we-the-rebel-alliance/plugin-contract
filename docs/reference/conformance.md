@@ -231,14 +231,19 @@ const report = await runConformance(pluginDir, {
   are refused). The child resolves fake OpenCode integration/OAuth connections from them and injects environment
   variables named by a profile's `credential.kind: "env"` only in its own isolated environment.
 - `options` supply the plugin's own non-secret JSON options to every T1 host run as `ctx.options`, for example an
-  HTTPS `.test` endpoint the plugin's manifest declares. They are validated as strict JSON, cloned and frozen, and
-  included in the fixture digest. Reserved authority, execution and prototype keys (`access`, `accounts`,
-  `allowUntestedHost`, `execution`, `__proto__`, `constructor`, `prototype`) and real-looking credentials are refused.
+  HTTPS `.test` endpoint the plugin's manifest declares. They are validated against the plugin's closed
+  `capabilities.options` schema (including account profiles) before any host runs, so invalid values cannot execute.
+  Ordinary data-only structures are checked by descriptors before serialization or getters: dates, class instances,
+  maps, custom `toJSON`, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol fields and
+  real-looking string leaves or keys are refused without echoing secrets. Valid data is cloned and frozen, and included
+  in the fixture digest. Reserved authority, execution and prototype keys (`access`, `accounts`, `allowUntestedHost`,
+  `execution`, `__proto__`, `constructor`, `prototype`) are refused.
 - `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
   OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
   `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports
-  `{ status: "connected" }`; each entry also carries its `name` and `integrationID`. Status data is strict JSON, cloned,
-  frozen and part of the fixture digest.
+  `{ status: "connected" }` even for inherited object names; each entry also carries its `name` and `integrationID`.
+  Status data is strict JSON, screened for real-looking leaves and keys, cloned, frozen and part of the fixture digest.
+  Worker snapshots expose frozen detached copies of options and status data.
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
   child. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`,

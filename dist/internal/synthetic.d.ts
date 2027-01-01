@@ -1,3 +1,4 @@
+import type { Manifest } from "../manifest.js";
 export type SyntheticAskDecision = "approve" | "deny";
 export type SyntheticAskProbe = "normal" | "refusal" | "approval" | "repeat" | "uncertain";
 export interface SyntheticAsk {
@@ -266,6 +267,8 @@ export declare function serializeSyntheticFixture(fixture: SyntheticProviderFixt
     readonly serialized: SyntheticSerializedFixture;
     readonly adapters: SyntheticFixtureAdapters;
 };
+/** Validate effective fixture options against the plugin manifest's closed options schema. */
+export declare function fixtureOptionsProblems(manifest: Manifest, options: Readonly<Record<string, unknown>>): string[];
 /** An error representing a provider failure whose effect may already have happened. */
 export declare class SyntheticUncertainError extends Error {
     constructor(message?: string);

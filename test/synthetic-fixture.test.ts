@@ -381,7 +381,7 @@ describe("the trusted synthetic provider fixture", () => {
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "failed", error: "" } } }), /mcpStatus\.alpha\.error/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "needs_auth", error: "bad\nline" } } }), /mcpStatus\.alpha\.error/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "connected", error: "extra" } as never } }), /must not carry other fields/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { "": { status: "connected" } } }), /mcpStatus keys/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { "": { status: "connected" } } }), /mcpStatus must use clean/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "failed", error: fakeGhToken } } }), /real credential/)
     const fixture = providerFixture()
     assert.equal(isTrustedSyntheticFixture(fixture), true)
@@ -415,6 +415,90 @@ describe("the trusted synthetic provider fixture", () => {
     assert.equal(Object.isFrozen(fixture.mcpStatus["delta"]), true)
     assert.equal((fixture.mcpStatus["delta"] as { readonly error?: string }).error, "synthetic provider failed")
     assert.equal((fixture.mcpStatus["epsilon"] as { readonly error?: string }).error, "synthetic sign-in required")
+  })
+
+  test("fixture options and MCP status validate descriptors and screen every string leaf and key", () => {
+    const fakeGhToken = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+    const canary = "CANARY_PRIVATE_SERVER_9c1f"
+    let getterCalls = 0
+    let toJsonCalls = 0
+    const getterOptions = Object.defineProperty({}, "endpoint", {
+      enumerable: true,
+      get() {
+        getterCalls += 1
+        return "https://api.example.test"
+      },
+    })
+    const setterOptions = Object.defineProperty({}, "endpoint", {
+      enumerable: true,
+      set() {
+        getterCalls += 1
+      },
+    })
+    const toJsonOptions = {
+      endpoint: "https://api.example.test",
+      toJSON() {
+        toJsonCalls += 1
+        return { endpoint: "https://api.example.test" }
+      },
+    }
+    const inheritedToJson = Object.assign(Object.create({ toJSON() { toJsonCalls += 1; return {} } }), { endpoint: "https://api.example.test" })
+    class CustomOptions { endpoint = "https://api.example.test" }
+    const sparse: unknown[] = new Array(2)
+    sparse[0] = "a"
+    const extraArrayKey: unknown[] = ["a"]
+    ;(extraArrayKey as unknown as Record<string, unknown>)["extra"] = "b"
+    const hiddenField = Object.defineProperty({ endpoint: "https://api.example.test" }, "hidden", { value: "x", enumerable: false })
+    const symbolField = { endpoint: "https://api.example.test", [Symbol("hidden")]: "x" }
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Date() } as never }), /ordinary JSON object/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: new CustomOptions() as never }), /ordinary JSON object/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Map() } as never }), /ordinary JSON object/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: toJsonOptions as never }), /must not define toJSON/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: inheritedToJson as never }), /ordinary JSON object/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: getterOptions as never }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: setterOptions as never }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { list: sparse } as never }), /sparse array hole/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { list: extraArrayKey } as never }), /extra field/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: hiddenField as never }), /enumerable field/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: symbolField as never }), /symbol fields/)
+    assert.equal(getterCalls, 0, "getters never ran during fixture validation")
+    assert.equal(toJsonCalls, 0, "custom toJSON never ran during fixture validation")
+    const frozenInput = Object.freeze({ endpoint: "https://api.frozen.test", nested: Object.freeze({ a: 1 }) })
+    const frozenFixture = syntheticProviderFixture({ plugin: "fixture", options: frozenInput })
+    assert.equal(frozenFixture.options["endpoint"], "https://api.frozen.test")
+    assert.equal(Object.isFrozen(frozenFixture.options["nested"]), true)
+
+    const secretChecks: Array<{ readonly label: string; readonly make: () => unknown }> = [
+      { label: "array leaf", make: () => syntheticProviderFixture({ plugin: "fixture", options: { endpoints: ["https://api.example.test", fakeGhToken] } }) },
+      { label: "nested array leaf", make: () => syntheticProviderFixture({ plugin: "fixture", options: { nested: { list: [{ value: fakeGhToken }] } } as never }) },
+      { label: "secret key", make: () => syntheticProviderFixture({ plugin: "fixture", options: { [fakeGhToken]: "x" } }) },
+      { label: "credential key array", make: () => syntheticProviderFixture({ plugin: "fixture", options: { token: ["plain-value"] } }) },
+      { label: "server name", make: () => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { [fakeGhToken]: { status: "connected" } } }) },
+      { label: "server error", make: () => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "failed", error: `failed ${fakeGhToken}` } } }) },
+      { label: "server canary name", make: () => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { [canary]: { status: "unknown" } as never } }) },
+    ]
+    for (const check of secretChecks) {
+      let caught: unknown
+      try {
+        check.make()
+      } catch (error) {
+        caught = error
+      }
+      assert.ok(caught instanceof Error, `${check.label} was refused`)
+      assert.match(caught.message, /SYNTHETIC_FIXTURE_INVALID/)
+      assert.equal(caught.message.includes(fakeGhToken), false, `${check.label} refusal never echoes the credential`)
+      assert.equal(caught.message.includes(canary), false, `${check.label} refusal never echoes the private canary`)
+    }
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { token: ["plain-value"] } }), /synthetic-… value/)
+    const arraySecret = (() => {
+      try {
+        syntheticProviderFixture({ plugin: "fixture", options: { endpoints: ["https://api.example.test", fakeGhToken] } })
+        return undefined
+      } catch (error) {
+        return error instanceof Error ? error : undefined
+      }
+    })()
+    assert.match(arraySecret?.message ?? "", /options\.endpoints\[1\] must not contain a real credential/)
   })
 
   test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 240_000 }, async () => {
@@ -1114,6 +1198,8 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const pkgFile = join(directory, "package.json")
     const pkg = JSON.parse(readFileSync(pkgFile, "utf8")) as { capabilities: { options: { properties: Record<string, unknown> } } }
     pkg.capabilities.options.properties["endpoint"] = { type: "string", description: "The simulated HTTPS .test provider endpoint." }
+    pkg.capabilities.options.properties["region"] = { type: "string", enum: ["west"], description: "The simulated provider region." }
+    pkg.capabilities.options.properties["endpointConfig"] = { type: "object", properties: { retries: { type: "integer" } }, additionalProperties: false }
     writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
     const entry = join(directory, "index.js")
     let source = readFileSync(entry, "utf8")
@@ -1129,7 +1215,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     if (endpointUrl.protocol !== "https:" || !endpointUrl.hostname.endsWith(".test")) {
       throw new Error("OPTIONS_INVALID: options.endpoint must be an HTTPS .test endpoint. Next step: pass options.endpoint in syntheticProviderFixture({ options }).")
     }
-    const syntheticServers = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+    const syntheticServers = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "toString", "constructor"]
     await context.mcp.transform((editor) => {
       for (const name of syntheticServers) editor.set(name, { type: "remote", url: endpoint + "/mcp/" + name, oauth: {} })
     })
@@ -1151,7 +1237,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       delta: { status: "failed", error: "synthetic failed" },
       epsilon: { status: "needs_auth", error: "synthetic sign-in required" },
     }
-    const fixture = providerFixture({ options: { endpoint }, mcpStatus: statuses })
+    const fixture = providerFixture({ options: { endpoint, region: "west", endpointConfig: { retries: 2 } }, mcpStatus: statuses })
     const manifest = manifestOf(directory)
     const report = await runConformance(directory, { hosts: ["2.6.7"], fixture })
     assert.deepEqual(report.findings.filter((finding) => finding.level === "error"), [], report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
@@ -1172,12 +1258,26 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       { name: "delta", status: { status: "failed", error: "synthetic failed" }, integrationID: "delta" },
       { name: "epsilon", status: { status: "needs_auth", error: "synthetic sign-in required" }, integrationID: "epsilon" },
       { name: "zeta", status: { status: "connected" }, integrationID: "zeta" },
+      { name: "toString", status: { status: "connected" }, integrationID: "toString" },
+      { name: "constructor", status: { status: "connected" }, integrationID: "constructor" },
     ]
     const fresh = await createHost({ directory, version: "2.6.7", pluginId: manifest.plugin.name, manifest, fixture })
     try {
       assert.equal(fresh.failure, undefined, fresh.failure ?? "")
-      assert.deepEqual(fresh.synthetic?.options, { endpoint })
+      assert.deepEqual(fresh.synthetic?.options, { endpoint, region: "west", endpointConfig: { retries: 2 } })
       assert.deepEqual(fresh.synthetic?.mcpStatus, statuses)
+      assert.equal(Object.isFrozen(fresh.synthetic?.options), true, "parent options snapshot root is frozen")
+      assert.equal(Object.isFrozen((fresh.synthetic?.options as { readonly endpointConfig?: unknown }).endpointConfig), true, "parent options snapshot nested value is frozen")
+      assert.equal(Object.isFrozen(fresh.synthetic?.mcpStatus), true, "parent MCP status snapshot root is frozen")
+      assert.equal(Object.isFrozen(fresh.synthetic?.mcpStatus["delta"]), true, "parent MCP status nested snapshot is frozen")
+      assert.throws(() => {
+        ;(fresh.synthetic?.options as Record<string, unknown>)["endpoint"] = "https://mutated.invalid"
+      }, TypeError)
+      assert.throws(() => {
+        ;(fresh.synthetic?.mcpStatus as Record<string, unknown>)["beta"] = { status: "connected" }
+      }, TypeError)
+      assert.equal(fresh.synthetic?.options["endpoint"], endpoint)
+      assert.deepEqual(fresh.synthetic?.mcpStatus["beta"], { status: "pending" })
       const answer = await fresh.call("status", {})
       assert.equal(answer.ok, true, answer.ok ? "" : answer.message)
       const output = answer.ok ? (answer.output as { ok: boolean; endpoint: string; mcp: { location: { directory: string }; data: unknown[] } }) : undefined
@@ -1219,6 +1319,20 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       assert.match(insecure.failure ?? "", /OPTIONS_INVALID: options\.endpoint must be an HTTPS \.test endpoint/)
     } finally {
       await insecure.close()
+    }
+    const invalidFixture = providerFixture({ options: { endpoint, region: 9, extra: 1 } as unknown as Readonly<Record<string, unknown>>, mcpStatus: statuses })
+    const invalidInspection = await inspectHost(directory, manifest, "2.6.7", { fixture: invalidFixture })
+    const invalidFinding = invalidInspection.findings.find((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error")
+    assert.ok(invalidFinding, invalidInspection.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(invalidFinding?.message ?? "", /effective plugin options do not match capabilities\.options/)
+    assert.equal(invalidInspection.run, undefined, "invalid fixture options stopped before the plugin host executed")
+    assert.equal(invalidInspection.findings.some((finding) => finding.id === "T1.effect-approved"), false, "invalid fixture options recorded no approved effect")
+    const invalidHost = await createHost({ directory, version: "2.6.7", pluginId: manifest.plugin.name, manifest, fixture: invalidFixture })
+    try {
+      assert.match(invalidHost.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities\.options/)
+      assert.equal(invalidHost.synthetic, undefined, "direct createHost also refused before any worker or plugin execution")
+    } finally {
+      await invalidHost.close()
     }
   })
 

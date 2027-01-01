@@ -8,6 +8,9 @@ import {
   diffLazySignIn
 } from "./chunk-5AR5FGK4.js";
 import {
+  validate
+} from "./chunk-PKCVU5OW.js";
+import {
   verifyGrant
 } from "./chunk-YY7HMINI.js";
 import {
@@ -2974,44 +2977,89 @@ var trusted = /* @__PURE__ */ new WeakMap();
 function invalid(what) {
   throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the syntheticProviderFixture(...) call.`);
 }
-function cloneJson(value, what) {
-  try {
-    const text = JSON.stringify(value);
-    if (text === void 0) invalid(`${what} is not JSON`);
-    return JSON.parse(text);
-  } catch (error2) {
-    if (error2 instanceof Error && error2.message.startsWith("SYNTHETIC_FIXTURE_INVALID:")) throw error2;
-    invalid(`${what} must be JSON-serializable`);
-  }
-}
 var RESERVED_OPTION_KEYS = /* @__PURE__ */ new Set(["access", "accounts", "allowUntestedHost", "execution"]);
 var DANGEROUS_JSON_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
+function childPath(parent, key) {
+  return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`;
+}
 function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
     return;
   }
+  if (typeof value !== "object") invalid(`${where} must contain only JSON values`);
+  if (seen.has(value)) invalid(`${where} must not contain a cycle`);
+  seen.add(value);
   if (Array.isArray(value)) {
-    if (seen.has(value)) invalid(`${where} must not contain a cycle`);
-    seen.add(value);
-    value.forEach((item, index) => validateJsonData(item, `${where}[${index}]`, seen));
+    if (Object.getPrototypeOf(value) !== Array.prototype) invalid(`${where} must be an ordinary JSON array`);
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
+    const length = lengthDescriptor !== void 0 && "value" in lengthDescriptor ? lengthDescriptor.value : void 0;
+    if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) invalid(`${where} has an invalid array length`);
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
+      if (key === "length") continue;
+      if (key === "toJSON") invalid(`${where} must not define toJSON`);
+      if (!/^(0|[1-9][0-9]*)$/.test(key)) invalid(`${where} array must not have the extra field ${childPath(where, key)}`);
+      const index = Number(key);
+      if (index < 0 || index >= length) invalid(`${where} array has an index outside its length`);
+    }
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
+      if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
+      if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen);
+    }
     seen.delete(value);
     return;
   }
-  if (!plain(value)) invalid(`${where} must contain only JSON values`);
-  if (seen.has(value)) invalid(`${where} must not contain a cycle`);
-  seen.add(value);
-  for (const [key, item] of Object.entries(value)) {
-    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain the prototype key ${JSON.stringify(key)}`);
-    validateJsonData(item, `${where}.${key}`, seen);
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`);
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
+    if (key === "toJSON") invalid(`${where} must not define toJSON`);
+    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === void 0) continue;
+    if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
+    validateJsonData(descriptor.value, childPath(where, key), seen);
   }
   seen.delete(value);
+}
+function cloneValidated(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
+    const length = lengthDescriptor !== void 0 && "value" in lengthDescriptor ? lengthDescriptor.value : 0;
+    const array = new Array(length);
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      array[index] = cloneValidated(descriptor?.value);
+    }
+    return array;
+  }
+  const record = {};
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    record[key] = cloneValidated(descriptor?.value);
+  }
+  return record;
+}
+function cloneJson(value, what) {
+  validateJsonData(value, what);
+  const cloned = cloneValidated(value);
+  validateJsonData(cloned, what);
+  return cloned;
 }
 function checkOptions(value) {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options");
   validateJsonData(value, "options");
-  for (const key of Object.keys(value)) {
+  const ownKeys = Reflect.ownKeys(value);
+  for (const key of ownKeys) {
+    if (typeof key !== "string") invalid("options must not contain symbol fields");
     if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`);
   }
   const options = cloneJson(value, "options");
@@ -3023,25 +3071,27 @@ function checkMcpStatus(value) {
   validateJsonData(value, "mcpStatus");
   const statuses = {};
   for (const [name, raw] of Object.entries(value)) {
-    if (name.trim() === "" || /[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names");
-    if (!plain(raw)) invalid(`mcpStatus.${name} must be an object with status`);
+    if (name === "" || name.trim() === "" || secretKinds(name).length > 0) invalid("mcpStatus must use clean non-empty server names without credentials");
+    if (/[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names");
+    const where = childPath("mcpStatus", name);
+    if (!plain(raw)) invalid(`${where} must be an object with status`);
     const keys = Object.keys(raw);
     const status = raw["status"];
     if (status === "connected" || status === "pending" || status === "disabled") {
-      if (keys.length !== 1) invalid(`mcpStatus.${name} with status ${status} must not carry other fields`);
+      if (keys.length !== 1) invalid(`${where} with status ${status} must not carry other fields`);
       statuses[name] = { status };
       continue;
     }
     if (status === "failed" || status === "needs_auth") {
       const error2 = raw["error"];
-      if (keys.length !== 2 || !keys.includes("error")) invalid(`mcpStatus.${name} with status ${status} must carry only status and error`);
+      if (keys.length !== 2 || !keys.includes("error")) invalid(`${where} with status ${status} must carry only status and error`);
       if (typeof error2 !== "string" || error2.trim() === "" || error2.length > 300 || /[\x00-\x1f\x7f]/.test(error2)) {
-        invalid(`mcpStatus.${name}.error must be one non-empty line of at most 300 characters`);
+        invalid(`${where}.error must be one non-empty line of at most 300 characters`);
       }
       statuses[name] = { status, error: error2 };
       continue;
     }
-    invalid(`mcpStatus.${name}.status must be connected, pending, disabled, failed or needs_auth`);
+    invalid(`${where}.status must be connected, pending, disabled, failed or needs_auth`);
   }
   checkNoRealCredentials(statuses, "mcpStatus");
   return deepFreeze(statuses);
@@ -3056,29 +3106,40 @@ function checkSyntheticCredential(value, where) {
   return value;
 }
 function checkNoRealCredentials(value, where) {
+  if (typeof value === "string") {
+    if (value !== "" && secretKinds(value).length > 0) invalid(`${where} must not contain a real credential; use non-secret data or a synthetic-\u2026 value`);
+    return;
+  }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => checkNoRealCredentials(item, `${where}[${index}]`));
+    for (let index = 0; index < value.length; index += 1) checkNoRealCredentials(value[index], `${where}[${index}]`);
     return;
   }
   if (!plain(value)) return;
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string" && item !== "" && secretKinds(item).length > 0) {
-      invalid(`${where}.${key} looks like a real credential; use a synthetic-\u2026 value`);
-    }
-    if (/(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
+  for (const key of Object.keys(value)) {
+    if (key !== "" && secretKinds(key).length > 0) invalid(`${where} must not contain a credential-like key; use a neutral key name`);
+    const item = value[key];
+    const path = childPath(where, key);
+    if (key !== "" && secretKinds(key).length === 0 && /(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
       if (typeof item === "string" && item !== "" && !item.startsWith("synthetic-")) {
-        invalid(`${where}.${key} must be a synthetic-\u2026 value, never a real credential`);
+        invalid(`${path} must be a synthetic-\u2026 value, never a real credential`);
+      }
+      if (Array.isArray(item)) {
+        for (const [index, entry] of item.entries()) {
+          if (typeof entry === "string" && entry !== "" && !entry.startsWith("synthetic-")) {
+            invalid(`${path}[${index}] must be a synthetic-\u2026 value, never a real credential`);
+          }
+        }
       }
     }
     if (key === "credential" && plain(item)) {
       for (const field of ["value", "key", "access", "secret", "token"]) {
         const held = item[field];
         if (typeof held === "string" && held !== "" && !held.startsWith("synthetic-")) {
-          invalid(`${where}.${key}.${field} must be a synthetic-\u2026 value, never a real credential`);
+          invalid(`${childPath(path, field)} must be a synthetic-\u2026 value, never a real credential`);
         }
       }
     }
-    if (typeof item === "object" && item !== null) checkNoRealCredentials(item, `${where}.${key}`);
+    checkNoRealCredentials(item, path);
   }
 }
 function deepFreeze(value, seen = /* @__PURE__ */ new WeakSet()) {
@@ -3285,6 +3346,10 @@ function serializeSyntheticFixture(fixture) {
     ...spec.mcp?.call === void 0 ? {} : { mcpCall: spec.mcp.call }
   };
   return { serialized, adapters };
+}
+function fixtureOptionsProblems(manifest, options) {
+  const result = validate(manifest.options, options);
+  return result.ok ? [] : [...result.problems];
 }
 var SyntheticUncertainError = class extends Error {
   constructor(message = "UNAVAILABLE: the synthetic provider connection failed after the effect was applied. Next step: check provider state before retrying; the kit does not retry.") {
@@ -3629,6 +3694,24 @@ function serializeAdapterError(error2) {
     ...uncertain ? { uncertain: true } : {}
   };
 }
+function frozenSnapshotValue(value) {
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) return Object.freeze(value.map((item) => frozenSnapshotValue(item)));
+  const record = {};
+  for (const key of Object.keys(value)) record[key] = frozenSnapshotValue(value[key]);
+  return Object.freeze(record);
+}
+function detachedWorkerSnapshot(raw) {
+  if (raw.synthetic === void 0) return raw;
+  return {
+    ...raw,
+    synthetic: {
+      ...raw.synthetic,
+      options: frozenSnapshotValue(raw.synthetic.options),
+      mcpStatus: frozenSnapshotValue(raw.synthetic.mcpStatus)
+    }
+  };
+}
 var RemoteSyntheticView = class {
   read;
   control;
@@ -3701,6 +3784,16 @@ async function createHost(options) {
     }
     if (spec.plugin !== options.pluginId) {
       return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_MISMATCH: the synthetic provider fixture was built for ${spec.plugin}, not ${options.pluginId}. Next step: build it for this plugin.`);
+    }
+    if (options.manifest !== void 0) {
+      const effective = { ...spec.options ?? {}, ...options.options ?? {} };
+      if (options.manifest.accounts !== void 0 && (spec.accounts ?? []).length > 0) {
+        effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
+      }
+      const optionProblems = fixtureOptionsProblems(options.manifest, effective);
+      if (optionProblems.length > 0) {
+        return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
+      }
     }
     const bundle = serializeSyntheticFixture(options.fixture);
     serialized = bundle.serialized;
@@ -3999,7 +4092,7 @@ async function createHost(options) {
       }
       if (type === "ready") {
         if (settled) return;
-        const next = message["snapshot"];
+        const next = detachedWorkerSnapshot(message["snapshot"]);
         snapshot = next;
         if (next.synthetic !== void 0) {
           const remote = new RemoteSyntheticView(
@@ -4021,7 +4114,7 @@ async function createHost(options) {
         if (handler === void 0) return;
         pending.delete(id);
         clearTimeout(handler.timer);
-        if (plainPayload(message["snapshot"])) snapshot = message["snapshot"];
+        if (plainPayload(message["snapshot"])) snapshot = detachedWorkerSnapshot(message["snapshot"]);
         if (message["ok"] === true) handler.resolve(message["value"]);
         else {
           const error2 = plainPayload(message["error"]) ? message["error"] : void 0;
@@ -15979,9 +16072,9 @@ function scanSkills(directory) {
           return;
         }
         for (const childEntry of children) {
-          const childPath = join4(current, childEntry);
+          const childPath2 = join4(current, childEntry);
           const childRel = prefix === "" ? childEntry : `${prefix}/${childEntry}`;
-          const childKind = pathKind(childPath);
+          const childKind = pathKind(childPath2);
           if (childKind === "symlink") {
             layout.push({
               file: `${file.slice(0, -"SKILL.md".length)}${childRel}`,
@@ -15989,7 +16082,7 @@ function scanSkills(directory) {
               fix: "Replace the symbolic link with the file or directory it points to."
             });
           } else if (childKind === "directory") {
-            markSymlinks(childPath, childRel);
+            markSymlinks(childPath2, childRel);
           }
         }
       };
@@ -17022,6 +17115,19 @@ function syntheticFixtureProblem(manifest, fixture) {
     return error("T1.synthetic-fixture", `the synthetic provider fixture was built for ${spec.plugin}, not ${manifest.plugin.name}`, {
       path: "capabilities.plugin.name",
       fix: "Pass plugin: capabilities.plugin.name to syntheticProviderFixture."
+    });
+  }
+  const accounts = spec.accounts ?? [];
+  const effectiveOptions = {
+    ...spec.options ?? {},
+    access: "all",
+    ...accounts.length === 0 ? {} : { accounts: Object.fromEntries(accounts.map((account) => [account.alias, account.profile ?? {}])) }
+  };
+  const optionProblems = fixtureOptionsProblems(manifest, effectiveOptions);
+  if (optionProblems.length > 0) {
+    return error("T1.synthetic-fixture", `the synthetic provider fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}`, {
+      path: "capabilities.options",
+      fix: "Pass fixture options and account profiles that satisfy the plugin's options schema, including its closed fields and value constraints."
     });
   }
   return void 0;

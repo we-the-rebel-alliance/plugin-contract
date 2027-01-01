@@ -42,6 +42,17 @@ import {
   serialise
 } from "./chunks/chunk-WPYB3MRD.js";
 import {
+  COMMIT_INPUT,
+  PLAN_OUTPUT,
+  inputSchemaProblems,
+  outputSchemaProblems,
+  toolInputSchema,
+  validate,
+  validateCommitInput,
+  validatePlanAnswer,
+  validateWithDetails
+} from "./chunks/chunk-PKCVU5OW.js";
+import {
   verifyGrantProof
 } from "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
@@ -112,23 +123,10 @@ import {
 import "./chunks/chunk-6KQAGICJ.js";
 import {
   canonicalJson,
-  exactSchemaEvaluatorSupported,
-  jsonSchemaNumberEvaluation,
-  jsonSchemaSupportProblems,
-  manifestHash,
-  problemsOf
+  manifestHash
 } from "./chunks/chunk-CNJQ3PVG.js";
-import {
-  fromJSONSchema
-} from "./chunks/chunk-X56YRRWL.js";
-import {
-  array,
-  literal,
-  looseObject,
-  strictObject,
-  string,
-  unknown
-} from "./chunks/chunk-2UPJXCU7.js";
+import "./chunks/chunk-X56YRRWL.js";
+import "./chunks/chunk-2UPJXCU7.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/register/register.ts
@@ -503,289 +501,6 @@ async function gate(context, name, entry, call, account, options) {
   }
 }
 
-// src/register/validate.ts
-var PLAN_OUTPUT = {
-  type: "object",
-  properties: {
-    planId: { type: "string", minLength: 1 },
-    method: { type: "string", minLength: 1 },
-    output: {},
-    reaches: {
-      type: "array",
-      maxItems: 20,
-      items: {
-        type: "object",
-        properties: { id: { type: "string", minLength: 1, maxLength: 320 }, label: { type: "string", maxLength: 200 } },
-        required: ["id"],
-        additionalProperties: false
-      }
-    },
-    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
-    cost: {},
-    trust: { type: "string", enum: ["untrusted"] }
-  },
-  required: ["planId", "method"],
-  additionalProperties: false
-};
-var COMMIT_INPUT = {
-  type: "object",
-  properties: { planId: { type: "string", minLength: 1 } },
-  required: ["planId"],
-  additionalProperties: false
-};
-var reach = strictObject({ id: string().min(1).max(320), label: string().max(200).optional() });
-var planAnswer = looseObject({
-  method: string().min(1),
-  output: unknown().optional(),
-  reaches: array(reach).max(20).optional(),
-  changes: array(string().min(1).max(500)).max(20).optional(),
-  cost: unknown().optional(),
-  trust: literal("untrusted").optional()
-});
-var commit = strictObject({ planId: string().min(1) });
-var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function codecOf(schema) {
-  try {
-    return { ok: true, codec: fromJSONSchema(schema) };
-  } catch (error) {
-    return { ok: false, problem: error instanceof Error ? error.message : String(error) };
-  }
-}
-function inputSchemaProblems(schema) {
-  if (!plain(schema)) return ["the input schema must be an object"];
-  if (schema["type"] !== "object") return ['the input schema must have type: "object"'];
-  const support = jsonSchemaSupportProblems(schema);
-  if (support.length > 0) return support.map((problem) => `the input schema is not a JSON Schema this package can check: ${problem}`);
-  const codec = codecOf(schema);
-  return codec.ok ? [] : [`the input schema is not a JSON Schema this package can check: ${codec.problem}`];
-}
-function outputSchemaProblems(schema) {
-  if (!plain(schema)) return ["the output schema must be an object"];
-  const support = jsonSchemaSupportProblems(schema);
-  if (support.length > 0) return support.map((problem) => `the output schema is not a JSON Schema this package can check: ${problem}`);
-  const codec = codecOf(schema);
-  return codec.ok ? [] : [`the output schema is not a JSON Schema this package can check: ${codec.problem}`];
-}
-var INVALID_VALUE_ISSUE = {
-  code: "invalid_value",
-  path: [],
-  message: "does not satisfy the schema",
-  problem: "the value: does not satisfy the schema"
-};
-function exactIssueList(issues) {
-  return issues.length > 0 ? issues : [INVALID_VALUE_ISSUE];
-}
-function exactProblem(issues) {
-  const list = exactIssueList(issues);
-  const first = list[0];
-  const pointer = first.path.length === 0 ? "/" : `/${first.path.map((segment) => escapePathSegment(String(segment))).join("/")}`;
-  const redacted = Math.max(...list.map((issue) => issue.redactedKeys ?? 0));
-  return {
-    ok: false,
-    problems: list.map((issue) => issue.problem),
-    problem: {
-      code: first.code,
-      path: pointer,
-      count: list.length,
-      ...redacted > 0 ? { unknownKeyCount: Math.min(UNKNOWN_KEYS_LIMIT, redacted) } : {}
-    }
-  };
-}
-function validate(schema, value) {
-  const exact = jsonSchemaNumberEvaluation(schema, value);
-  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) {
-    return { ok: false, problems: exactIssueList(exact.issues).map((issue) => issue.problem) };
-  }
-  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
-  const codec = codecOf(schema);
-  if (!codec.ok) return { ok: false, problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`] };
-  const result = codec.codec.safeParse(value);
-  if (result.success) return { ok: true, value: result.data };
-  return { ok: false, problems: problemsOf(result.error) };
-}
-var KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
-  "invalid_type",
-  "too_big",
-  "too_small",
-  "invalid_format",
-  "not_multiple_of",
-  "unrecognized_keys",
-  "invalid_union",
-  "invalid_key",
-  "invalid_element",
-  "invalid_value",
-  "custom"
-]);
-var UNKNOWN_KEYS_LIMIT = 20;
-function escapePathSegment(segment) {
-  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
-}
-function resolvePointer(root, pointer) {
-  if (!pointer.startsWith("#/")) return void 0;
-  let current = root;
-  for (const part of pointer.slice(2).split("/")) {
-    if (!plain(current)) return void 0;
-    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (!Object.hasOwn(current, decoded)) return void 0;
-    current = current[decoded];
-  }
-  return plain(current) ? current : void 0;
-}
-function expandSchemas(root, schemas, seen = /* @__PURE__ */ new Set()) {
-  const out = [];
-  for (const schema of schemas) {
-    if (seen.has(schema)) continue;
-    seen.add(schema);
-    if (typeof schema["$ref"] === "string") {
-      const target = resolvePointer(root, schema["$ref"]);
-      if (target !== void 0) out.push(...expandSchemas(root, [target], seen));
-    }
-    let hasComposite = false;
-    for (const key of ["allOf", "anyOf", "oneOf"]) {
-      const branches = schema[key];
-      if (!Array.isArray(branches)) continue;
-      hasComposite = true;
-      const subSchemas = branches.filter(plain);
-      out.push(...expandSchemas(root, subSchemas, seen));
-    }
-    if (!hasComposite || plain(schema["properties"]) || plain(schema["items"]) || Array.isArray(schema["prefixItems"])) {
-      out.push(schema);
-    }
-  }
-  return out;
-}
-function stepDeclaredProperty(root, current, key) {
-  const next = [];
-  for (const schema of expandSchemas(root, current)) {
-    const props = schema["properties"];
-    if (plain(props) && Object.hasOwn(props, key)) {
-      const child = props[key];
-      if (plain(child)) next.push(child);
-    }
-  }
-  return next;
-}
-function stepArrayIndex(root, current, index) {
-  let matched = false;
-  const next = [];
-  for (const schema of expandSchemas(root, current)) {
-    const isArray = schema["type"] === "array" || Array.isArray(schema["type"]) && schema["type"].includes("array") || plain(schema["items"]) || Array.isArray(schema["prefixItems"]);
-    if (!isArray) continue;
-    matched = true;
-    const prefix = schema["prefixItems"];
-    if (Array.isArray(prefix) && index >= 0 && index < prefix.length && plain(prefix[index])) {
-      next.push(prefix[index]);
-    } else if (plain(schema["items"])) {
-      next.push(schema["items"]);
-    }
-  }
-  return { matched, next };
-}
-function extractInputProblem(schema, issues) {
-  let unknownKeyCount = 0;
-  const addUnknown = (_raw) => {
-    if (unknownKeyCount < UNKNOWN_KEYS_LIMIT) unknownKeyCount += 1;
-  };
-  let firstPath = "/";
-  for (let i = 0; i < issues.length; i += 1) {
-    const issue = issues[i];
-    const safeSegments = [];
-    let current = [schema];
-    let stopped = false;
-    for (const segment of issue.path) {
-      if (typeof segment === "number") {
-        const stepped = stepArrayIndex(schema, current, segment);
-        if (!stepped.matched) {
-          stopped = true;
-          break;
-        }
-        safeSegments.push(String(segment));
-        current = stepped.next;
-        continue;
-      }
-      if (typeof segment === "string") {
-        const next = stepDeclaredProperty(schema, current, segment);
-        if (next.length === 0) {
-          addUnknown(segment);
-          stopped = true;
-          break;
-        }
-        safeSegments.push(escapePathSegment(segment));
-        current = next;
-        continue;
-      }
-      stopped = true;
-      break;
-    }
-    if (!stopped && issue.code === "unrecognized_keys" && "keys" in issue && Array.isArray(issue.keys)) {
-      for (const key of issue.keys) {
-        if (typeof key === "string") addUnknown(key);
-      }
-    }
-    if (i === 0) {
-      firstPath = safeSegments.length === 0 ? "/" : `/${safeSegments.join("/")}`;
-    }
-  }
-  const rawCode = issues[0]?.code ?? "invalid_value";
-  const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value";
-  return {
-    code,
-    path: firstPath,
-    count: Math.max(1, issues.length),
-    ...unknownKeyCount === 0 ? {} : { unknownKeyCount }
-  };
-}
-function validateWithDetails(schema, value) {
-  const exact = jsonSchemaNumberEvaluation(schema, value);
-  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) return exactProblem(exact.issues);
-  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
-  const codec = codecOf(schema);
-  if (!codec.ok) {
-    return {
-      ok: false,
-      problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`],
-      problem: { code: "invalid_value", path: "/", count: 1 }
-    };
-  }
-  const result = codec.codec.safeParse(value);
-  if (result.success) return { ok: true, value: result.data };
-  return {
-    ok: false,
-    problems: problemsOf(result.error),
-    problem: extractInputProblem(schema, result.error.issues)
-  };
-}
-function validatePlanAnswer(value) {
-  if (plain(value) && Object.hasOwn(value, "planId")) {
-    return { ok: false, problems: ["a plan handler must not answer a planId; the register mints it and adds it to the plan"] };
-  }
-  const result = planAnswer.safeParse(value);
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
-}
-function validateCommitInput(value) {
-  const result = commit.safeParse(value);
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error), problem: extractInputProblem(COMMIT_INPUT, result.error.issues) };
-}
-function toolInputSchema(item, handlerInput) {
-  if (item.commits !== void 0) return COMMIT_INPUT;
-  const base = handlerInput;
-  const properties = plain(base["properties"]) ? { ...base["properties"] } : {};
-  const required = Array.isArray(base["required"]) ? [...base["required"]] : [];
-  const declaresAccount = Object.hasOwn(properties, "account") || required.includes("account");
-  if (item.accounts === "optional") {
-    if (declaresAccount) throw new Error("register: a method with accounts: optional gets account from the register; remove it from the handler's input schema");
-    properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." };
-  } else if (declaresAccount) {
-    throw new Error("register: a method with accounts: none cannot take an account; remove account from the handler's input schema");
-  }
-  const declaresIntent = Object.hasOwn(properties, "intent") || required.includes("intent");
-  if (item.intent === true) {
-    if (declaresIntent) throw new Error("register: a method with intent: true gets intent from the register; remove it from the handler's input schema");
-    properties["intent"] = { type: "string", minLength: 1, maxLength: 200, description: "Short statement of the goal for this escape-hatch call." };
-  }
-  return { ...base, type: "object", properties, ...required.length === 0 ? {} : { required } };
-}
-
 // src/register/handlers.ts
 function methodEntries(manifest, handlers) {
   const entries = [];
@@ -800,11 +515,11 @@ function methodEntries(manifest, handlers) {
     if (handler === void 0) {
       refuse("UNAVAILABLE", `${manifest.plugin.name}.${name} is declared but has no handler`, `Add the ${name} handler to register's handler table, or remove ${name} from the manifest's methods.`);
     }
-    const commit2 = item.plans === true ? Object.entries(manifest.methods).filter(([heldName, held]) => !heldName.startsWith("mcp:") && held.commits === name).map(([heldName]) => heldName) : [];
-    if (item.plans === true && commit2.length !== 1) {
-      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${name} is a plan but ${commit2.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
+    const commit = item.plans === true ? Object.entries(manifest.methods).filter(([heldName, held]) => !heldName.startsWith("mcp:") && held.commits === name).map(([heldName]) => heldName) : [];
+    if (item.plans === true && commit.length !== 1) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${name} is a plan but ${commit.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
     }
-    entries.push({ name, item, handler, ...shapes(manifest.plugin.name, name, item, handler), ...commit2.length === 1 ? { commit: commit2[0] } : {} });
+    entries.push({ name, item, handler, ...shapes(manifest.plugin.name, name, item, handler), ...commit.length === 1 ? { commit: commit[0] } : {} });
   }
   for (const name of Object.keys(handlers)) {
     if (!Object.hasOwn(manifest.methods, name)) {
@@ -816,18 +531,18 @@ function methodEntries(manifest, handlers) {
   const commitOwners = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
     const preview = byName.get(action.preview);
-    const commit2 = byName.get(action.commit);
-    if (preview === void 0 || commit2 === void 0) {
+    const commit = byName.get(action.commit);
+    if (preview === void 0 || commit === void 0) {
       const missing = preview === void 0 ? action.preview : action.commit;
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id} references ${missing}, which is not a callable plugin method with a handler`, "Declare the preview and commit methods and give each a handler.");
     }
     if (preview.item.class !== "read" || preview.item.plans !== true) {
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s preview ${action.preview} must be a read method with plans: true`, `Declare ${action.preview} as class read with plans: true.`);
     }
-    if (commit2.item.commits !== action.preview) {
+    if (commit.item.commits !== action.preview) {
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must declare commits: "${action.preview}"`, `Declare ${action.commit} with commits naming the action's preview.`);
     }
-    if (commit2.item.class === "read") {
+    if (commit.item.class === "read") {
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must not be class read`, `Class ${action.commit} by what it does.`);
     }
     if (preview.commit !== action.commit) {
@@ -945,10 +660,10 @@ function methodAllowanceCovers(scope, call) {
 }
 
 // src/register/invoke.ts
-var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var validRetryAfterSec = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
 function stripReportedUsage(value) {
-  if (!plain2(value) || !Object.hasOwn(value, "usage")) return value;
+  if (!plain(value) || !Object.hasOwn(value, "usage")) return value;
   const copy = {};
   for (const [key, held] of Object.entries(value)) {
     if (key === "usage") continue;
@@ -1026,7 +741,7 @@ function collectStrings(value, out) {
     for (const item of value) collectStrings(item, out);
     return;
   }
-  if (plain2(value)) {
+  if (plain(value)) {
     for (const held of Object.values(value)) collectStrings(held, out);
   }
 }
@@ -1036,7 +751,7 @@ function longestFirst(secrets) {
 function secretsContainMatch(value, secrets) {
   if (secrets.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item) => secretsContainMatch(item, secrets));
-  if (plain2(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets));
+  if (plain(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets));
   const text = String(value);
   return secrets.some((secret) => secret !== "" && text.includes(secret));
 }
@@ -1050,7 +765,7 @@ function stringContainsPrivate(value, privateValues) {
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues));
-  if (plain2(value)) {
+  if (plain(value)) {
     return Object.entries(value).some(([key, held]) => stringContainsPrivate(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   }
   if (typeof value === "string") return stringContainsPrivate(value, privateValues);
@@ -1060,7 +775,7 @@ function containsWriteOnlyValue(value, privateValues) {
   return false;
 }
 function shortfallContainsPrivate(value, privateValues) {
-  if (!plain2(value)) return containsWriteOnlyValue(value, privateValues);
+  if (!plain(value)) return containsWriteOnlyValue(value, privateValues);
   if (typeof value["what"] === "string" && stringContainsPrivate(value["what"], privateValues)) return true;
   const signIn = value["signIn"];
   return signIn !== void 0 && containsWriteOnlyValue(signIn, privateValues);
@@ -1102,7 +817,7 @@ function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
   return error;
 }
 function previewFieldsWithoutContractWords(value) {
-  if (!plain2(value)) return value;
+  if (!plain(value)) return value;
   const copy = {};
   for (const [key, held] of Object.entries(value)) {
     if (key === "method" || key === "trust") continue;
@@ -1128,7 +843,7 @@ function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
     });
     return changed2 ? next : value;
   }
-  if (!plain2(value)) return value;
+  if (!plain(value)) return value;
   let changed = false;
   const copy = {};
   for (const [key, held] of Object.entries(value)) {
@@ -1218,7 +933,7 @@ async function resolveHostPrincipal(environment, input) {
   return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal;
 }
 function checkedInput(entry, raw) {
-  if (!plain2(raw)) {
+  if (!plain(raw)) {
     throw new RegisterError(
       attachInputProblem(refusal("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes."), {
         code: "invalid_type",
@@ -1546,7 +1261,7 @@ function withoutSecrets(error, secrets) {
         kept["retryAfterSec"] = retryAfterSec === 0 ? 0 : retryAfterSec;
       }
       const rawShortfall = held["shortfall"];
-      if (plain2(rawShortfall) && typeof rawShortfall["what"] === "string") {
+      if (plain(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) });
         if (shortfall !== void 0) kept["shortfall"] = clean(shortfall);
       }
@@ -1555,7 +1270,7 @@ function withoutSecrets(error, secrets) {
     const own = refusalOf(error);
     const message = typeof record["message"] === "string" ? record["message"] : String(error);
     const data = record["data"];
-    const copied = Object.assign(new Error(clean(message)), fieldsOf(record), plain2(data) ? { data: fieldsOf(data) } : {});
+    const copied = Object.assign(new Error(clean(message)), fieldsOf(record), plain(data) ? { data: fieldsOf(data) } : {});
     if (own !== void 0 && isNothingWritten(own)) copied["nothingWritten"] = true;
     if (own !== void 0 && own.retryAfterSec !== void 0 && copied["retryAfterSec"] === void 0) {
       ;
@@ -2001,7 +1716,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     let previewSecret = { hasSecret: false, value: void 0 };
     let resultToValidate = rawResult;
-    if (entry.item.plans === true && plain2(rawResult)) {
+    if (entry.item.plans === true && plain(rawResult)) {
       const extracted = extractPlanSecret(rawResult);
       resultToValidate = extracted.answer;
       if (extracted.hasSecret) {
@@ -2027,7 +1742,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
-    const value = entry.item.plans === true && plain2(rawPublic) && plain2(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
+    const value = entry.item.plans === true && plain(rawPublic) && plain(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
     if (entry.item.plans === true) {
       const answer = value;
       const binding = prepared.executionBinding;
@@ -2131,7 +1846,7 @@ function toolCall(context, door, trace) {
 
 // src/register/telemetry.ts
 import { randomUUID } from "node:crypto";
-var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX = 128;
 var INTENT_MAX = 200;
 var REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -2171,7 +1886,7 @@ function readHeader(container, name) {
     const val = container.get(name);
     return nonEmpty(val);
   }
-  if (plain3(container)) {
+  if (plain2(container)) {
     for (const [key, val] of Object.entries(container)) {
       if (key.toLowerCase() === name.toLowerCase()) return nonEmpty(val);
     }
@@ -2180,13 +1895,13 @@ function readHeader(container, name) {
 }
 function extractTraceFields(carriers) {
   for (const carrier of carriers) {
-    if (!plain3(carrier)) continue;
+    if (!plain2(carrier)) continue;
     const pairs = [
       [carrier["traceparent"], carrier["tracestate"]],
       [readHeader(carrier["headers"], "traceparent"), readHeader(carrier["headers"], "tracestate")]
     ];
-    if (plain3(carrier["_meta"])) pairs.push([carrier["_meta"]["traceparent"], carrier["_meta"]["tracestate"]]);
-    if (plain3(carrier["metadata"])) pairs.push([carrier["metadata"]["traceparent"], carrier["metadata"]["tracestate"]]);
+    if (plain2(carrier["_meta"])) pairs.push([carrier["_meta"]["traceparent"], carrier["_meta"]["tracestate"]]);
+    if (plain2(carrier["metadata"])) pairs.push([carrier["metadata"]["traceparent"], carrier["metadata"]["tracestate"]]);
     for (const [tpRaw, tsRaw] of pairs) {
       const rawTraceparent = nonEmpty(tpRaw);
       if (rawTraceparent === void 0 || !isTraceparent(rawTraceparent)) continue;
@@ -2201,7 +1916,7 @@ function extractTraceFields(carriers) {
 }
 function requestIdFrom(carriers, fallbackId) {
   for (const carrier of carriers) {
-    if (!plain3(carrier)) continue;
+    if (!plain2(carrier)) continue;
     const candidate = nonEmpty(carrier["requestId"]) ?? nonEmpty(carrier["request_id"]) ?? readHeader(carrier["headers"], "x-request-id");
     if (candidate !== void 0 && REQUEST_ID_RE.test(candidate) && secretKinds(candidate).length === 0) return candidate;
   }
@@ -2239,7 +1954,7 @@ function hostGrantBindings(principal) {
     if (!Array.isArray(principal.grants) || principal.grants.length === 0) malformedPrincipal("grants must be a non-empty list of { grantId, grantRev }");
     return principal.grants.map((grant, index) => {
       const raw = grant;
-      if (!plain3(raw) || typeof raw["grantId"] !== "string" || raw["grantId"].trim() === "" || typeof raw["grantRev"] !== "number" || !Number.isInteger(raw["grantRev"]) || raw["grantRev"] < 0) {
+      if (!plain2(raw) || typeof raw["grantId"] !== "string" || raw["grantId"].trim() === "" || typeof raw["grantRev"] !== "number" || !Number.isInteger(raw["grantRev"]) || raw["grantRev"] < 0) {
         malformedPrincipal(`grants[${index}] must be { grantId, grantRev } with a non-negative integer revision`);
       }
       return { grantId: raw["grantId"].trim(), grantRev: raw["grantRev"] };
@@ -2256,11 +1971,11 @@ function hostGrantBindings(principal) {
   return void 0;
 }
 function validateHostPrincipal(principal) {
-  if (!plain3(principal.actor) || typeof principal.actor.kind !== "string" || !ACTOR_KINDS.has(principal.actor.kind)) {
+  if (!plain2(principal.actor) || typeof principal.actor.kind !== "string" || !ACTOR_KINDS.has(principal.actor.kind)) {
     malformedPrincipal("actor must have kind person, agent, service or operator");
   }
   if (principal.agent !== void 0 && principal.agent !== null) {
-    if (!plain3(principal.agent) || principal.agent.kind !== "agent" || nonEmpty(principal.agent.id) === void 0) {
+    if (!plain2(principal.agent) || principal.agent.kind !== "agent" || nonEmpty(principal.agent.id) === void 0) {
       malformedPrincipal('agent must be { kind: "agent", id }');
     }
     if (principal.actor.kind === "agent" && nonEmpty(principal.actor.id) !== principal.agent.id.trim()) {
@@ -2268,7 +1983,7 @@ function validateHostPrincipal(principal) {
     }
   }
   if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null) {
-    if (!plain3(principal.onBehalfOf) || principal.onBehalfOf.kind !== "person") {
+    if (!plain2(principal.onBehalfOf) || principal.onBehalfOf.kind !== "person") {
       malformedPrincipal('onBehalfOf must be { kind: "person", id } or null');
     }
     if (principal.actor.kind === "person" && nonEmpty(principal.onBehalfOf.id) !== void 0) {
@@ -2276,7 +1991,7 @@ function validateHostPrincipal(principal) {
     }
   }
   if (principal.owner !== void 0 && principal.owner !== null) {
-    if (!plain3(principal.owner) || principal.owner.kind !== "account" && principal.owner.kind !== "org" || nonEmpty(principal.owner.id) === void 0) {
+    if (!plain2(principal.owner) || principal.owner.kind !== "account" && principal.owner.kind !== "org" || nonEmpty(principal.owner.id) === void 0) {
       malformedPrincipal('owner must be { kind: "account" | "org", id }');
     }
   }
@@ -2329,14 +2044,14 @@ function applyHostPrincipal(trace, principal) {
   if (host !== void 0) trace.host = host;
 }
 function countOf(value) {
-  return plain3(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
+  return plain2(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
 }
 function successType(entry) {
   if (entry.item.plans === true) return "plugin.plan";
   return isMutatingMethod(entry.item) ? "plugin.commit" : "plugin.read";
 }
 function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trace) {
-  if (!plain3(value) || !plain3(value["cost"])) return [];
+  if (!plain2(value) || !plain2(value["cost"])) return [];
   const rawCost = value["cost"];
   const baseContext = {
     payer: nonEmpty(trace.payer) ?? null,
@@ -2354,7 +2069,7 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
   if (Array.isArray(rawCost["lines"]) && rawCost["lines"].length > 0) {
     const out = [];
     for (const item of rawCost["lines"]) {
-      if (!plain3(item)) continue;
+      if (!plain2(item)) continue;
       const amount = nonNegFinite(item["cost"]) ?? nonNegFinite(item["usd"]);
       const quantity2 = finiteNumber(item["quantity"]);
       const meter2 = nonEmpty(item["meter"]);
@@ -2383,7 +2098,7 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
     }
     return out;
   }
-  const units = Array.isArray(rawCost["units"]) ? rawCost["units"].filter(plain3) : [];
+  const units = Array.isArray(rawCost["units"]) ? rawCost["units"].filter(plain2) : [];
   if (units.length > 0 && units.every((unit) => nonNegFinite(unit["usd"]) !== void 0 || nonNegFinite(unit["cost"]) !== void 0)) {
     return units.map((unit) => {
       const amount = nonNegFinite(unit["cost"]) ?? nonNegFinite(unit["usd"]);
@@ -2601,7 +2316,7 @@ var FAILED = {
   required: ["code", "next"],
   additionalProperties: false
 };
-var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function trustedSchema(source) {
   const schema = { ...source };
   Object.defineProperty(schema, "~standard", {
@@ -2809,14 +2524,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetryWiring,
     [
       rpc,
-      plain4(raw) ? { traceparent: raw["traceparent"], tracestate: raw["tracestate"] } : void 0
+      plain3(raw) ? { traceparent: raw["traceparent"], tracestate: raw["tracestate"] } : void 0
     ],
     `rpc_${callUUID}`
   );
   const started = performance.now();
   let recorded = false;
   try {
-    if (!plain4(raw)) {
+    if (!plain3(raw)) {
       throw new RegisterError(
         attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`), {
           code: "invalid_type",
@@ -2836,7 +2551,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       );
     }
     const input = raw["input"];
-    if (!plain4(input)) {
+    if (!plain3(input)) {
       throw new RegisterError(
         attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."), {
           code: "invalid_type",

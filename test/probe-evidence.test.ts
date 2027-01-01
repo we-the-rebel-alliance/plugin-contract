@@ -161,6 +161,21 @@ describe("per-probe evidence", () => {
     assert.notEqual(fallback[0]?.check, fallback[1]?.check)
   })
 
+  test("compiled conformance export exposes fixture options and MCP status validation", async () => {
+    const compiled = (await import("../dist/conformance.js")) as typeof import("../src/conformance.ts")
+    assert.equal(typeof compiled.syntheticProviderFixture, "function")
+    const fixture = compiled.syntheticProviderFixture({
+      plugin: "fixture",
+      options: { endpoint: "https://api.compiled.test", nested: { retries: 2 } },
+      mcpStatus: { alpha: { status: "needs_auth", error: "synthetic sign-in required" } },
+    })
+    assert.equal(fixture.options["endpoint"], "https://api.compiled.test")
+    assert.equal(Object.isFrozen(fixture.options["nested"]), true)
+    assert.equal(Object.isFrozen(fixture.mcpStatus["alpha"]), true)
+    assert.throws(() => compiled.syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Date() } as never }), /ordinary JSON object/)
+    assert.throws(() => compiled.syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "failed" } as never } }), /only status and error|error/)
+  })
+
   test("runConformance rejects malformed release evidence metadata", async () => {
     const report = await runConformance(fixtureDirectory, { hosts: [], evidence: { archiveDigest: "sha256:short", ciRun: "bad\nrun" } })
     assert.ok(report.findings.some((finding) => finding.id === "evidence.archiveDigest" && finding.level === "error"))

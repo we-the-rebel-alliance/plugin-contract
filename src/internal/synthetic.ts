@@ -14,6 +14,8 @@
 import { isAlias } from "../accounts/alias.ts"
 import { accountName } from "../accounts/names.ts"
 import { canonicalJson } from "../manifest/canonical.ts"
+import type { JsonSchema, Manifest } from "../manifest.ts"
+import { validate } from "../register/validate.ts"
 import { secretKinds } from "./secrets.ts"
 
 export type SyntheticAskDecision = "approve" | "deny"
@@ -292,49 +294,97 @@ function invalid(what: string): never {
   throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the syntheticProviderFixture(...) call.`)
 }
 
-/** Clone JSON data, refusing values the fixture cannot carry. */
-function cloneJson<T>(value: T, what: string): T {
-  try {
-    const text = JSON.stringify(value)
-    if (text === undefined) invalid(`${what} is not JSON`)
-    return JSON.parse(text) as T
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("SYNTHETIC_FIXTURE_INVALID:")) throw error
-    invalid(`${what} must be JSON-serializable`)
-  }
-}
-
 const RESERVED_OPTION_KEYS = new Set(["access", "accounts", "allowUntestedHost", "execution"])
 const DANGEROUS_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"])
+const SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/
 
-/** Validate strict JSON data: finite numbers, no cycles, no dangerous prototype keys and no dropped values. */
+function childPath(parent: string, key: string): string {
+  return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`
+}
+
+/** Validate ordinary JSON data by descriptors only: no serialization, getters, prototypes, symbols or exotic containers. */
 function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>()): void {
   if (value === null || typeof value === "string" || typeof value === "boolean") return
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`)
     return
   }
+  if (typeof value !== "object") invalid(`${where} must contain only JSON values`)
+  if (seen.has(value)) invalid(`${where} must not contain a cycle`)
+  seen.add(value)
   if (Array.isArray(value)) {
-    if (seen.has(value)) invalid(`${where} must not contain a cycle`)
-    seen.add(value)
-    value.forEach((item, index) => validateJsonData(item, `${where}[${index}]`, seen))
+    if (Object.getPrototypeOf(value) !== Array.prototype) invalid(`${where} must be an ordinary JSON array`)
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
+    const length = lengthDescriptor !== undefined && "value" in lengthDescriptor ? lengthDescriptor.value : undefined
+    if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) invalid(`${where} has an invalid array length`)
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
+      if (key === "length") continue
+      if (key === "toJSON") invalid(`${where} must not define toJSON`)
+      if (!/^(0|[1-9][0-9]*)$/.test(key)) invalid(`${where} array must not have the extra field ${childPath(where, key)}`)
+      const index = Number(key)
+      if (index < 0 || index >= length) invalid(`${where} array has an index outside its length`)
+    }
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+      if (descriptor === undefined) invalid(`${where}[${index}] must not be a sparse array hole`)
+      if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
+      if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`)
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen)
+    }
     seen.delete(value)
     return
   }
-  if (!plain(value)) invalid(`${where} must contain only JSON values`)
-  if (seen.has(value)) invalid(`${where} must not contain a cycle`)
-  seen.add(value)
-  for (const [key, item] of Object.entries(value)) {
-    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain the prototype key ${JSON.stringify(key)}`)
-    validateJsonData(item, `${where}.${key}`, seen)
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`)
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
+    if (key === "toJSON") invalid(`${where} must not define toJSON`)
+    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
+    validateJsonData(descriptor.value, childPath(where, key), seen)
   }
   seen.delete(value)
+}
+
+/** Clone validated ordinary JSON data from descriptors, never from getters or custom serializers. */
+function cloneValidated<T>(value: unknown): T {
+  if (value === null || typeof value !== "object") return value as T
+  if (Array.isArray(value)) {
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
+    const length = lengthDescriptor !== undefined && "value" in lengthDescriptor ? (lengthDescriptor.value as number) : 0
+    const array: unknown[] = new Array(length)
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+      array[index] = cloneValidated(descriptor?.value)
+    }
+    return array as T
+  }
+  const record: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    record[key] = cloneValidated(descriptor?.value)
+  }
+  return record as T
+}
+
+/** Clone ordinary JSON data, refusing values the fixture cannot carry before any serialization or getter runs. */
+function cloneJson<T>(value: T, what: string): T {
+  validateJsonData(value, what)
+  const cloned = cloneValidated<T>(value)
+  validateJsonData(cloned, what)
+  return cloned
 }
 
 function checkOptions(value: unknown): Record<string, unknown> {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options")
   validateJsonData(value, "options")
-  for (const key of Object.keys(value)) {
+  const ownKeys = Reflect.ownKeys(value)
+  for (const key of ownKeys) {
+    if (typeof key !== "string") invalid("options must not contain symbol fields")
     if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`)
   }
   const options = cloneJson(value, "options")
@@ -347,25 +397,27 @@ function checkMcpStatus(value: unknown): Record<string, SyntheticMcpStatus> {
   validateJsonData(value, "mcpStatus")
   const statuses: Record<string, SyntheticMcpStatus> = {}
   for (const [name, raw] of Object.entries(value)) {
-    if (name.trim() === "" || /[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names")
-    if (!plain(raw)) invalid(`mcpStatus.${name} must be an object with status`)
+    if (name === "" || name.trim() === "" || secretKinds(name).length > 0) invalid("mcpStatus must use clean non-empty server names without credentials")
+    if (/[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names")
+    const where = childPath("mcpStatus", name)
+    if (!plain(raw)) invalid(`${where} must be an object with status`)
     const keys = Object.keys(raw)
     const status = raw["status"]
     if (status === "connected" || status === "pending" || status === "disabled") {
-      if (keys.length !== 1) invalid(`mcpStatus.${name} with status ${status} must not carry other fields`)
+      if (keys.length !== 1) invalid(`${where} with status ${status} must not carry other fields`)
       statuses[name] = { status }
       continue
     }
     if (status === "failed" || status === "needs_auth") {
       const error = raw["error"]
-      if (keys.length !== 2 || !keys.includes("error")) invalid(`mcpStatus.${name} with status ${status} must carry only status and error`)
+      if (keys.length !== 2 || !keys.includes("error")) invalid(`${where} with status ${status} must carry only status and error`)
       if (typeof error !== "string" || error.trim() === "" || error.length > 300 || /[\x00-\x1f\x7f]/.test(error)) {
-        invalid(`mcpStatus.${name}.error must be one non-empty line of at most 300 characters`)
+        invalid(`${where}.error must be one non-empty line of at most 300 characters`)
       }
       statuses[name] = { status, error }
       continue
     }
-    invalid(`mcpStatus.${name}.status must be connected, pending, disabled, failed or needs_auth`)
+    invalid(`${where}.status must be connected, pending, disabled, failed or needs_auth`)
   }
   checkNoRealCredentials(statuses, "mcpStatus")
   return deepFreeze(statuses)
@@ -381,31 +433,42 @@ function checkSyntheticCredential(value: unknown, where: string): string | undef
   return value
 }
 
-/** Reject real-looking credentials hidden under secret-like keys in a profile, input or provider state. */
+/** Reject real-looking credentials in string leaves, array elements and keys, using clean paths that never echo them. */
 function checkNoRealCredentials(value: unknown, where: string): void {
+  if (typeof value === "string") {
+    if (value !== "" && secretKinds(value).length > 0) invalid(`${where} must not contain a real credential; use non-secret data or a synthetic-… value`)
+    return
+  }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => checkNoRealCredentials(item, `${where}[${index}]`))
+    for (let index = 0; index < value.length; index += 1) checkNoRealCredentials(value[index], `${where}[${index}]`)
     return
   }
   if (!plain(value)) return
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string" && item !== "" && secretKinds(item).length > 0) {
-      invalid(`${where}.${key} looks like a real credential; use a synthetic-… value`)
-    }
-    if (/(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
+  for (const key of Object.keys(value)) {
+    if (key !== "" && secretKinds(key).length > 0) invalid(`${where} must not contain a credential-like key; use a neutral key name`)
+    const item = value[key]
+    const path = childPath(where, key)
+    if (key !== "" && secretKinds(key).length === 0 && /(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
       if (typeof item === "string" && item !== "" && !item.startsWith("synthetic-")) {
-        invalid(`${where}.${key} must be a synthetic-… value, never a real credential`)
+        invalid(`${path} must be a synthetic-… value, never a real credential`)
+      }
+      if (Array.isArray(item)) {
+        for (const [index, entry] of item.entries()) {
+          if (typeof entry === "string" && entry !== "" && !entry.startsWith("synthetic-")) {
+            invalid(`${path}[${index}] must be a synthetic-… value, never a real credential`)
+          }
+        }
       }
     }
     if (key === "credential" && plain(item)) {
       for (const field of ["value", "key", "access", "secret", "token"]) {
         const held = item[field]
         if (typeof held === "string" && held !== "" && !held.startsWith("synthetic-")) {
-          invalid(`${where}.${key}.${field} must be a synthetic-… value, never a real credential`)
+          invalid(`${childPath(path, field)} must be a synthetic-… value, never a real credential`)
         }
       }
     }
-    if (typeof item === "object" && item !== null) checkNoRealCredentials(item, `${where}.${key}`)
+    checkNoRealCredentials(item, path)
   }
 }
 
@@ -630,6 +693,12 @@ export function serializeSyntheticFixture(fixture: SyntheticProviderFixture): { 
   return { serialized, adapters }
 }
 
+/** Validate effective fixture options against the plugin manifest's closed options schema. */
+export function fixtureOptionsProblems(manifest: Manifest, options: Readonly<Record<string, unknown>>): string[] {
+  const result = validate(manifest.options as JsonSchema, options)
+  return result.ok ? [] : [...result.problems]
+}
+
 /** An error representing a provider failure whose effect may already have happened. */
 export class SyntheticUncertainError extends Error {
   constructor(message = "UNAVAILABLE: the synthetic provider connection failed after the effect was applied. Next step: check provider state before retrying; the kit does not retry.") {
@@ -836,7 +905,7 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
   mcpList(): { readonly data: readonly { readonly name: string; readonly status: SyntheticMcpStatus; readonly integrationID: string }[] } {
     return {
       data: [...this.mcpServers.keys()].map((name) => {
-        const status = this.mcpStatus[name] ?? ({ status: "connected" } as const)
+        const status = Object.hasOwn(this.mcpStatus, name) ? this.mcpStatus[name] : ({ status: "connected" } as const)
         return { name, status: cloneJson(status, "mcpStatus") as SyntheticMcpStatus, integrationID: name }
       }),
     }
