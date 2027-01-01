@@ -241,7 +241,7 @@ const report = await runConformance(pluginDir, {
   descriptors for accounts, profiles, state, inputs, tools and top-level fields before validation, ignoring inherited
   getters and rejecting accessors without invoking them while keeping adapter functions as functions. Valid data is
   cloned and frozen, and included in the fixture digest. Every public entry reads the fixture option once from an own
-  data descriptor—for ordinary and callable options objects—before any spread, evidence digest, validation or
+  data descriptor (for ordinary and callable options objects) before any spread, evidence digest, validation or
   serialization, rejects own or inherited accessors and invalid trusted fixtures with evidence before setup, and reuses
   that single validated fixture throughout. Reserved authority and execution keys (`access`,
   `accounts`, `allowUntestedHost`, `execution`) are refused at every depth in fixture options, and prototype keys
