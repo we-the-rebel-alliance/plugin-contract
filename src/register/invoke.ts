@@ -227,26 +227,32 @@ function secretsContainMatch(value: unknown, secrets: readonly string[]): boolea
   return secrets.some((secret) => secret !== "" && text.includes(secret))
 }
 
+function stringContainsPrivate(value: string, privateValues: readonly unknown[]): boolean {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret)
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
+    return false
+  })
+}
+
 function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[]): boolean {
   if (privateValues.length === 0 || value === null || value === undefined) return false
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues))
   if (plain(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret)
-      return privateKey || containsWriteOnlyValue(held, privateValues)
-    })
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate(key, privateValues) || containsWriteOnlyValue(held, privateValues))
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret)
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
-      return false
-    })
-  }
+  if (typeof value === "string") return stringContainsPrivate(value, privateValues)
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
   }
   return false
+}
+
+function shortfallContainsPrivate(value: unknown, privateValues: readonly unknown[]): boolean {
+  if (!plain(value)) return containsWriteOnlyValue(value, privateValues)
+  if (typeof value["what"] === "string" && stringContainsPrivate(value["what"], privateValues)) return true
+  const signIn = value["signIn"]
+  return signIn !== undefined && containsWriteOnlyValue(signIn, privateValues)
 }
 
 const SAFE_LIBRARY_NEXT = new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT])
@@ -259,7 +265,7 @@ function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unk
     const unsafeWhat = containsWriteOnlyValue(own.what, privateValues)
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues)
     const unsafeAccount = own.account !== undefined && containsWriteOnlyValue(own.account, privateValues)
-    const unsafeShortfall = own.shortfall !== undefined && containsWriteOnlyValue(own.shortfall, privateValues)
+    const unsafeShortfall = own.shortfall !== undefined && shortfallContainsPrivate(own.shortfall, privateValues)
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error
     return new RegisterError(
       refusal(

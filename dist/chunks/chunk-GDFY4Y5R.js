@@ -1186,6 +1186,32 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function directIntentMatchesRow(row) {
+  if (row.intent_json === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(row.intent_json);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const intent = parsed;
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false;
+  if (intent["method"] !== row.commit_method) return false;
+  if (intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false;
+  if ((intent["action"] ?? null) !== (row.action ?? null)) return false;
+  if (intent["input_digest"] !== row.input_digest) return false;
+  if ((intent["context_digest"] ?? null) !== (row.context_digest ?? null)) return false;
+  if ((intent["grant_jti"] ?? null) !== (row.grant_jti ?? null)) return false;
+  if ((intent["authority_source"] ?? null) !== (row.authority_source ?? null)) return false;
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return false;
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects);
+}
 function hardenJournalPermissions(path, hardenDir) {
   if (process.platform === "win32") return;
   if (hardenDir) {
@@ -1327,6 +1353,7 @@ function openExecutionJournal(options) {
     }
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS executions_intent_operation_id ON executions(json_extract(intent_json, '$.operation_id')) WHERE intent_json IS NOT NULL AND json_valid(intent_json)");
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");
@@ -2017,15 +2044,21 @@ function openExecutionJournal(options) {
           );
         }
         const legacyPlanId = priorOperationId === void 0 ? void 0 : directPlanIdOf({ ...binding, operationId: priorOperationId });
-        const candidateClauses = ["plan_id = ?", "operation_id = ?"];
-        const candidateParams = [planId, operationId];
-        if (legacyPlanId !== void 0) {
+        const expectedPlanIds = /* @__PURE__ */ new Set([planId]);
+        if (legacyPlanId !== void 0) expectedPlanIds.add(legacyPlanId);
+        const expectedOperationIds = /* @__PURE__ */ new Set([operationId]);
+        if (priorOperationId !== void 0) expectedOperationIds.add(priorOperationId);
+        const candidateClauses = [];
+        const candidateParams = [];
+        for (const expectedPlanId of expectedPlanIds) {
           candidateClauses.push("plan_id = ?");
-          candidateParams.push(legacyPlanId);
+          candidateParams.push(expectedPlanId);
         }
-        if (priorOperationId !== void 0) {
+        for (const expectedOperationId of expectedOperationIds) {
           candidateClauses.push("operation_id = ?");
-          candidateParams.push(priorOperationId);
+          candidateParams.push(expectedOperationId);
+          candidateClauses.push("(intent_json IS NOT NULL AND json_valid(intent_json) AND json_extract(intent_json, '$.operation_id') = ?)");
+          candidateParams.push(expectedOperationId);
         }
         const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams);
         if (candidates.length > 1) {
@@ -2041,8 +2074,9 @@ function openExecutionJournal(options) {
           if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
-          const currentEvidence = existing.plan_id === planId && existing.operation_id === operationId;
-          const legacyEvidence = priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
+          const intentConsistent = directIntentMatchesRow(existing);
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId;
+          const legacyEvidence = intentConsistent && priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
           if (!currentEvidence && !legacyEvidence) {
             return refuse(
               "PLAN_USED",

@@ -17588,6 +17588,32 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function directIntentMatchesRow(row) {
+  if (row.intent_json === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(row.intent_json);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const intent = parsed;
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false;
+  if (intent["method"] !== row.commit_method) return false;
+  if (intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false;
+  if ((intent["action"] ?? null) !== (row.action ?? null)) return false;
+  if (intent["input_digest"] !== row.input_digest) return false;
+  if ((intent["context_digest"] ?? null) !== (row.context_digest ?? null)) return false;
+  if ((intent["grant_jti"] ?? null) !== (row.grant_jti ?? null)) return false;
+  if ((intent["authority_source"] ?? null) !== (row.authority_source ?? null)) return false;
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return false;
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects);
+}
 function hardenJournalPermissions(path, hardenDir) {
   if (process.platform === "win32") return;
   if (hardenDir) {
@@ -17728,6 +17754,7 @@ function openExecutionJournal(options) {
     }
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS executions_intent_operation_id ON executions(json_extract(intent_json, '$.operation_id')) WHERE intent_json IS NOT NULL AND json_valid(intent_json)");
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");
@@ -18418,15 +18445,21 @@ function openExecutionJournal(options) {
           );
         }
         const legacyPlanId = priorOperationId === void 0 ? void 0 : directPlanIdOf({ ...binding, operationId: priorOperationId });
-        const candidateClauses = ["plan_id = ?", "operation_id = ?"];
-        const candidateParams = [planId, operationId];
-        if (legacyPlanId !== void 0) {
+        const expectedPlanIds = /* @__PURE__ */ new Set([planId]);
+        if (legacyPlanId !== void 0) expectedPlanIds.add(legacyPlanId);
+        const expectedOperationIds = /* @__PURE__ */ new Set([operationId]);
+        if (priorOperationId !== void 0) expectedOperationIds.add(priorOperationId);
+        const candidateClauses = [];
+        const candidateParams = [];
+        for (const expectedPlanId of expectedPlanIds) {
           candidateClauses.push("plan_id = ?");
-          candidateParams.push(legacyPlanId);
+          candidateParams.push(expectedPlanId);
         }
-        if (priorOperationId !== void 0) {
+        for (const expectedOperationId of expectedOperationIds) {
           candidateClauses.push("operation_id = ?");
-          candidateParams.push(priorOperationId);
+          candidateParams.push(expectedOperationId);
+          candidateClauses.push("(intent_json IS NOT NULL AND json_valid(intent_json) AND json_extract(intent_json, '$.operation_id') = ?)");
+          candidateParams.push(expectedOperationId);
         }
         const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams);
         if (candidates.length > 1) {
@@ -18442,8 +18475,9 @@ function openExecutionJournal(options) {
           if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
-          const currentEvidence = existing.plan_id === planId && existing.operation_id === operationId;
-          const legacyEvidence = priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
+          const intentConsistent = directIntentMatchesRow(existing);
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId;
+          const legacyEvidence = intentConsistent && priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
           if (!currentEvidence && !legacyEvidence) {
             return refuse(
               "PLAN_USED",
@@ -21526,26 +21560,30 @@ function secretsContainMatch(value, secrets) {
   const text3 = String(value);
   return secrets.some((secret) => secret !== "" && text3.includes(secret));
 }
+function stringContainsPrivate2(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item2) => containsWriteOnlyValue(item2, privateValues));
   if (plain15(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
-      return privateKey || containsWriteOnlyValue(held, privateValues);
-    });
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate2(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret);
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
-      return false;
-    });
-  }
+  if (typeof value === "string") return stringContainsPrivate2(value, privateValues);
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function shortfallContainsPrivate(value, privateValues) {
+  if (!plain15(value)) return containsWriteOnlyValue(value, privateValues);
+  if (typeof value["what"] === "string" && stringContainsPrivate2(value["what"], privateValues)) return true;
+  const signIn = value["signIn"];
+  return signIn !== void 0 && containsWriteOnlyValue(signIn, privateValues);
 }
 function sanitizePrivateHandlerError(error2, privateValues, environment, entry) {
   if (privateValues.length === 0) return error2;
@@ -21554,7 +21592,7 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
     const unsafeWhat = containsWriteOnlyValue(own2.what, privateValues);
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own2.next) && containsWriteOnlyValue(own2.next, privateValues);
     const unsafeAccount = own2.account !== void 0 && containsWriteOnlyValue(own2.account, privateValues);
-    const unsafeShortfall = own2.shortfall !== void 0 && containsWriteOnlyValue(own2.shortfall, privateValues);
+    const unsafeShortfall = own2.shortfall !== void 0 && shortfallContainsPrivate(own2.shortfall, privateValues);
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error2;
     return new RegisterError(
       refusal(

@@ -36,10 +36,12 @@ opts into the same durable retry path with a deterministic direct plan id and a 
 grantless call with no operation id stays keyless and receives a fresh random record. A plugin-local opt-in call stores
 only an opaque, domain-separated derived identity rather than the raw caller key, including when a `writeOnly` input
 equals that key. Prior plugin-local direct rows recorded with a raw key are matched during migration inside the direct transaction by
-both old and current deterministic plan identities and by raw or opaque operation matches. Normal completed successes
-replay without redispatch; executing, uncertain and failed rows stay refused; changed input, method or scope conflicts
-refuse without exposing the old key. Rows with inconsistent or malformed plan/operation/authority/grant evidence, or
-ambiguous multiple matching records, refuse without dispatch or disclosure. Its durable lookup is keyed by
+both old and current deterministic plan identities and by raw or opaque operation matches in the operation column and
+`intent_json.operation_id`, backed by an expression index so lookup stays indexed. Normal completed successes replay
+without redispatch; executing, uncertain and failed rows stay refused; changed input, method or scope conflicts refuse
+without exposing the old key. Durable plan, operation and intent identities must agree with all redundant intent fields;
+rows with inconsistent, missing, invalid or malformed plan/operation/intent/authority/grant evidence, or ambiguous
+multiple matching records, refuse without dispatch or disclosure, while unrelated records remain independent. Its durable lookup is keyed by
 that operation id plus immutable caller/request identity (never mutable expiry or just the input), and validates exact
 input, targets, policy, authority, credential, caller identity and the optional `bindingContext` digest against the
 stored binding; raw binding context is never stored and must be a plain JSON object before canonicalisation, never a

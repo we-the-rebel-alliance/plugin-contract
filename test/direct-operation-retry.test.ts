@@ -10,6 +10,7 @@ import { checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
 import { digestValue, openExecutionJournal, type ExecutionBinding } from "../src/execution.ts"
 import { DECLINED_NEXT_STEP, methodEntries, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { makeHarness } from "./support/register-context.ts"
+import { RpcDeclaredFailure } from "./support/rpc-host.ts"
 import { manifest } from "./support/manifest.ts"
 
 const value = (change: (m: any) => void): Manifest => {
@@ -2664,6 +2665,214 @@ describe("plugin-local caller key privacy and legacy evidence", () => {
         await registration.dispose()
         journal.close()
       }
+    })
+  })
+})
+
+
+describe("durable intent identity and nested shortfall privacy", () => {
+  test("damaged plan or operation columns are found by intent identity for old and current rows across accounts and reopen", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "optional", operationIdField: "operation_id", input: schema }
+      })
+      const hash = manifestHash(own)
+      const now = 1_800_000_000_000
+      const legacyBinding = (operationId: string) => ({
+        authoritySource: "plugin-local" as const,
+        operationId,
+        package: "demo",
+        plugin: "demo",
+        manifest: hash,
+        previewMethod: "direct_write",
+        commitMethod: "direct_write",
+        capability: "demo.direct_write",
+        consumer: "build",
+        account: "work",
+        principal: null,
+        effects: ["irreversible"] as const,
+      })
+      const legacyKeys = ["intent-legacy-null-both", "intent-legacy-intent-changed", "intent-legacy-null-op-account"]
+      const currentKeys = ["intent-current-null-both", "intent-current-intent-changed", "intent-current-null-op-account", "intent-current-bad-plan"]
+      const oldJournal = openExecutionJournal({ path, now: () => now })
+      try {
+        for (const key of legacyKeys) {
+          const begun = oldJournal.beginDirect({ ...legacyBinding(key), input: { operation_id: key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, legacy: true }).ok, true)
+        }
+        for (const key of currentKeys) {
+          const opaque = `direct-op:local:${digestValue({ domain: "plugin-local", key })}`
+          const begun = oldJournal.beginDirect({ ...legacyBinding(opaque), input: { operation_id: key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, current: true }).ok, true)
+        }
+      } finally {
+        oldJournal.close()
+      }
+      // Mutate each seeded row by its raw or derived operation identity.
+      const db2 = new DatabaseSync(path)
+      try {
+        const mutate = (key: string, opaque: boolean, sql: string, ...params: (string | number | null)[]): void => {
+          const operation = opaque ? `direct-op:local:${digestValue({ domain: "plugin-local", key })}` : key
+          const row = db2.prepare("SELECT plan_id FROM executions WHERE operation_id = ?").get(operation) as { readonly plan_id: string } | undefined
+          assert.ok(row, `seeded row exists for ${key}`)
+          db2.prepare(sql).run(...params, row!.plan_id)
+        }
+        mutate("intent-legacy-null-both", false, "UPDATE executions SET operation_id = NULL, plan_id = ? WHERE plan_id = ?", "damaged-legacy-plan")
+        mutate("intent-legacy-intent-changed", false, "UPDATE executions SET intent_json = json_set(intent_json, '$.operation_id', ?) WHERE plan_id = ?", "other-legacy-identity")
+        mutate("intent-legacy-null-op-account", false, "UPDATE executions SET operation_id = NULL WHERE plan_id = ?")
+        mutate("intent-current-null-both", true, "UPDATE executions SET operation_id = NULL, plan_id = ? WHERE plan_id = ?", "damaged-current-plan")
+        mutate("intent-current-intent-changed", true, "UPDATE executions SET intent_json = json_set(intent_json, '$.operation_id', ?) WHERE plan_id = ?", "other-current-identity")
+        mutate("intent-current-null-op-account", true, "UPDATE executions SET operation_id = NULL WHERE plan_id = ?")
+        mutate("intent-current-bad-plan", true, "UPDATE executions SET plan_id = ? WHERE plan_id = ?", "malformed-current-plan")
+      } finally {
+        db2.close()
+      }
+
+      const journal = openExecutionJournal({ path, now: () => now })
+      let runs = 0
+      const h = makeHarness({
+        hostExecution: null,
+        authenticateInvocation: null,
+        journal,
+        options: { accounts: { work: {}, personal: {} } },
+      })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: schema, output: OBJECT, run: async () => ((runs += 1), { ok: true, fresh: true }) }),
+        { execution: { journal } },
+      )
+      const call = (key: string, account: string) => h.tools.get("demo_direct_write")!.tool.execute({ account, operation_id: key, target: "button" }, context())
+      try {
+        for (const key of ["intent-legacy-null-both", "intent-legacy-intent-changed", "intent-current-null-both", "intent-current-intent-changed", "intent-current-bad-plan"]) {
+          await assert.rejects(call(key, "work"), (error: unknown) =>
+            error instanceof Error &&
+            /PLAN_USED/.test(error.message) &&
+            !error.message.includes(key) &&
+            !error.message.includes("legacy") &&
+            !error.message.includes("current") &&
+            !error.message.includes("fresh") &&
+            !error.message.includes("damaged"),
+          )
+        }
+        for (const key of ["intent-legacy-null-op-account", "intent-current-null-op-account"]) {
+          await assert.rejects(call(key, "personal"), (error: unknown) => error instanceof Error && /PERMISSION_DENIED/.test(error.message) && !error.message.includes(key))
+        }
+        assert.equal(runs, 0)
+        assert.deepEqual((await call("fresh-independent-key", "work")).output, { ok: true, fresh: true })
+        assert.equal(runs, 1, "an independent operation is not blocked by unrelated damaged rows")
+        const checked = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = checked.prepare("SELECT operation_id, state, result_json FROM executions ORDER BY created_at").all() as { readonly operation_id: string | null; readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, 8)
+          assert.equal(rows.filter((row) => row.state === "succeeded").length, 8)
+          assert.equal(rows.filter((row) => row.operation_id === null).length, 4)
+          assert.equal(rows.filter((row) => row.result_json !== null && row.result_json.includes("fresh")).length, 1)
+          assert.equal(JSON.stringify(rows).includes("fresh-independent-key"), false)
+        } finally {
+          checked.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
+  test("nested computed shortfall signIn property names are sanitised from RPC errors and stored failures", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: schema }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal, options: { access: "ask-changes" } })
+      const key = "rpc-shortfall-key-91"
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: schema,
+          output: OBJECT,
+          run: async (input) => {
+            runs += 1
+            const operation = String(input["operation_id"])
+            const { RegisterError: ErrorClass, refusal: makeRefusal } = await import("../src/register.ts")
+            throw new ErrorClass(
+              makeRefusal("SCOPE_MISSING", "work cannot change a channel", "Sign in with write access.", {
+                account: "work",
+                shortfall: {
+                  what: "Demo: change a channel",
+                  fix: "sign_in",
+                  signIn: {
+                    [`url-${operation}`]: "https://example.invalid",
+                    nested: { [`url-${operation}`]: true },
+                  },
+                },
+              }),
+            )
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        await assert.rejects(
+          h.rpc.call("demo", "direct_write", { sessionID: "s1", input: { operation_id: key, target: "button" } }),
+          (error: unknown) => {
+            assert.ok(error instanceof RpcDeclaredFailure)
+            assert.equal((error.data as { readonly code: string }).code, "SCOPE_MISSING")
+            assert.equal(error.message.includes(key), false)
+            const data = JSON.stringify(error.data)
+            assert.equal(data.includes(key), false)
+            assert.equal(data.includes("url-"), false)
+            assert.equal(data.includes("shortfall"), false)
+            return true
+          },
+        )
+        assert.equal(runs, 1)
+        const checked = new DatabaseSync(path)
+        try {
+          const row = checked.prepare("SELECT state, result_json, failure_json FROM executions").get() as { readonly state: string; readonly result_json: string | null; readonly failure_json: string | null }
+          assert.equal(row.state, "uncertain")
+          assert.equal(row.result_json, null)
+          assert.equal(row.failure_json?.includes(key) ?? false, false)
+          assert.equal(row.failure_json?.includes("url-") ?? false, false)
+        } finally {
+          checked.close()
+        }
+        await assert.rejects(
+          h.rpc.call("demo", "direct_write", { sessionID: "s1", input: { operation_id: key, target: "button" } }),
+          (error: unknown) => error instanceof Error && /PLAN_USED/.test(error.message) && !error.message.includes(key),
+        )
+        assert.equal(runs, 1)
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      assert.equal(readFileSync(path).includes(key), false)
+      assert.equal(readFileSync(path).includes("url-"), false)
     })
   })
 })

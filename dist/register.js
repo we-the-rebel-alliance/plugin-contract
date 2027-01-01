@@ -28,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-X2U77S7L.js";
+} from "./chunks/chunk-GDFY4Y5R.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1040,26 +1040,30 @@ function secretsContainMatch(value, secrets) {
   const text = String(value);
   return secrets.some((secret) => secret !== "" && text.includes(secret));
 }
+function stringContainsPrivate(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues));
   if (plain2(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
-      return privateKey || containsWriteOnlyValue(held, privateValues);
-    });
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret);
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
-      return false;
-    });
-  }
+  if (typeof value === "string") return stringContainsPrivate(value, privateValues);
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function shortfallContainsPrivate(value, privateValues) {
+  if (!plain2(value)) return containsWriteOnlyValue(value, privateValues);
+  if (typeof value["what"] === "string" && stringContainsPrivate(value["what"], privateValues)) return true;
+  const signIn = value["signIn"];
+  return signIn !== void 0 && containsWriteOnlyValue(signIn, privateValues);
 }
 var SAFE_LIBRARY_NEXT = /* @__PURE__ */ new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT]);
 var SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome.";
@@ -1070,7 +1074,7 @@ function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
     const unsafeWhat = containsWriteOnlyValue(own.what, privateValues);
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues);
     const unsafeAccount = own.account !== void 0 && containsWriteOnlyValue(own.account, privateValues);
-    const unsafeShortfall = own.shortfall !== void 0 && containsWriteOnlyValue(own.shortfall, privateValues);
+    const unsafeShortfall = own.shortfall !== void 0 && shortfallContainsPrivate(own.shortfall, privateValues);
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error;
     return new RegisterError(
       refusal(

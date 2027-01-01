@@ -1014,6 +1014,34 @@ function matchesLegacyDirectRequest(row: Row, binding: NormalizedBinding, inputD
   return sameJson([...(context.effects ?? [])], JSON.parse(row.effects_json))
 }
 
+/** Whether a direct row's durable intent JSON agrees with every redundant row binding it stores. */
+function directIntentMatchesRow(row: Row): boolean {
+  if (row.intent_json === null) return false
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.intent_json)
+  } catch {
+    return false
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false
+  const intent = parsed as Record<string, unknown>
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false
+  if (intent["method"] !== row.commit_method) return false
+  if (intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false
+  if ((intent["action"] ?? null) !== (row.action ?? null)) return false
+  if (intent["input_digest"] !== row.input_digest) return false
+  if ((intent["context_digest"] ?? null) !== (row.context_digest ?? null)) return false
+  if ((intent["grant_jti"] ?? null) !== (row.grant_jti ?? null)) return false
+  if ((intent["authority_source"] ?? null) !== (row.authority_source ?? null)) return false
+  let effects: unknown
+  try {
+    effects = JSON.parse(row.effects_json)
+  } catch {
+    return false
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects)
+}
+
 /** Open the durable execution journal at `path`. Creates its parent directory and schema. */
 function hardenJournalPermissions(path: string, hardenDir: boolean): void {
   if (process.platform === "win32") return
@@ -1166,6 +1194,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     }
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL")
+  db.exec("CREATE INDEX IF NOT EXISTS executions_intent_operation_id ON executions(json_extract(intent_json, '$.operation_id')) WHERE intent_json IS NOT NULL AND json_valid(intent_json)")
   const checkpointTruncate = (): void => {
     try {
       db.exec("PRAGMA busy_timeout = 0")
@@ -1888,15 +1917,21 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           )
         }
         const legacyPlanId = priorOperationId === undefined ? undefined : directPlanIdOf({ ...binding, operationId: priorOperationId })
-        const candidateClauses = ["plan_id = ?", "operation_id = ?"]
-        const candidateParams: string[] = [planId, operationId as string]
-        if (legacyPlanId !== undefined) {
+        const expectedPlanIds = new Set<string>([planId])
+        if (legacyPlanId !== undefined) expectedPlanIds.add(legacyPlanId)
+        const expectedOperationIds = new Set<string>([operationId as string])
+        if (priorOperationId !== undefined) expectedOperationIds.add(priorOperationId)
+        const candidateClauses: string[] = []
+        const candidateParams: string[] = []
+        for (const expectedPlanId of expectedPlanIds) {
           candidateClauses.push("plan_id = ?")
-          candidateParams.push(legacyPlanId)
+          candidateParams.push(expectedPlanId)
         }
-        if (priorOperationId !== undefined) {
+        for (const expectedOperationId of expectedOperationIds) {
           candidateClauses.push("operation_id = ?")
-          candidateParams.push(priorOperationId)
+          candidateParams.push(expectedOperationId)
+          candidateClauses.push("(intent_json IS NOT NULL AND json_valid(intent_json) AND json_extract(intent_json, '$.operation_id') = ?)")
+          candidateParams.push(expectedOperationId)
         }
         const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams) as unknown as Row[]
         if (candidates.length > 1) {
@@ -1912,8 +1947,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
           }
-          const currentEvidence = existing.plan_id === planId && existing.operation_id === operationId
+          const intentConsistent = directIntentMatchesRow(existing)
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId
           const legacyEvidence =
+            intentConsistent &&
             priorOperationId !== undefined &&
             legacyPlanId !== undefined &&
             existing.plan_id === legacyPlanId &&
