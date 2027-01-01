@@ -78,6 +78,7 @@ Legend:
 |---|---|---|---|---|---|---|---|---|---|
 | baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
 | bloodshot | `bloodshot-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
+| bloodsound | `bloodsound-plugin` | v0.0.1 | none | none | write | none | none | none | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
 | catalog | `catalog-plugin` | v0.0.9 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.8 | none | none | write | none | none | core | supported |
@@ -137,6 +138,7 @@ Plugins merged on `master` at `plugin-contract` **v0.8.3** whose repository tag-
 | model | none (ours) | none | **no server to build on**: our own code |
 | baku | [Baku](https://github.com/anomalyco/baku) | `ba mcp` (local stdio) | **built on it**: the plugin starts the local server with a configured session and no account |
 | bloodshot | [Bloodshot](https://github.com/anomalyco/bloodshot) | none | **no server to build on**: the [standalone release](https://github.com/anomalyco/bloodshot/blob/v0.1.1/src/cli/bloodshot.blood) exposes local film and media commands through its CLI |
+| bloodsound | [Blood Sound](https://github.com/anomalyco/blood-sound) | none | **no server to build on**: an offline bridge to the [released sound library](https://github.com/anomalyco/blood-sound/tree/v0.2.0/pkg/sounds) renders and measures local WAV audio |
 | nova | none (ours) | none | **no server to build on**: our own code |
 | psychoengine | none (ours) | none | **no server to build on**: our own code |
 | telemetry | none (ours) | none | **no server to build on**: our own code |
