@@ -25107,6 +25107,7 @@ init_names();
 init_canonical();
 init_validate();
 init_secrets();
+import { isPromise } from "node:util/types";
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function invalid(what) {
   throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the syntheticProviderFixture(...) call.`);
@@ -25145,7 +25146,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
-      if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
       validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined);
     }
@@ -25159,7 +25160,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
     if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`);
-    if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
@@ -25195,6 +25196,25 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
   const cloned = cloneValidated(value, allowUndefined);
   validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
   return cloned;
+}
+function validateSyntheticResponseHeaders(headers, where = "provider response.headers") {
+  if (headers === void 0) return void 0;
+  if (!plain2(headers) || Array.isArray(headers)) invalid(`${where} must be an object of HTTP header names to string values`);
+  const prototype = Object.getPrototypeOf(headers);
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object of HTTP headers`);
+  const record3 = {};
+  for (const key of Reflect.ownKeys(headers)) {
+    if (typeof key !== "string") invalid(`${where} must not contain symbol fields`);
+    const descriptor = Object.getOwnPropertyDescriptor(headers, key);
+    if (descriptor === void 0) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) invalid(`${where} contains an invalid HTTP header name`);
+    if (typeof descriptor.value !== "string") invalid(`${childPath(where, key)} must be a string HTTP header value`);
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(descriptor.value)) invalid(`${where} contains an invalid HTTP header value`);
+    record3[key] = descriptor.value;
+  }
+  return record3;
 }
 function checkNoRealCredentials(value, where) {
   if (typeof value === "string") {
@@ -25382,9 +25402,16 @@ var SyntheticRuntime = class {
       this.providerErrors.push("adapter outcome has no provider state");
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.");
     }
-    const state = cloneJson(outcome.state, "provider state");
-    checkNoRealCredentials(state, "provider state");
-    this.state = state;
+    let state;
+    let stateError;
+    try {
+      const candidate = cloneJson(outcome.state, "provider state");
+      checkNoRealCredentials(candidate, "provider state");
+      state = candidate;
+    } catch (error2) {
+      stateError = error2;
+    }
+    if (state !== void 0) this.state = state;
     const active = this.active();
     for (const effect of outcome.effects ?? []) {
       const normalized = normalizeSyntheticEffect(
@@ -25394,6 +25421,7 @@ var SyntheticRuntime = class {
       this.effects.push({ ...normalized, ...active.method === void 0 && effect.method === void 0 ? {} : { method: active.method ?? effect.method } });
     }
     if (outcome.uncertainFired === true) this.uncertainArmed = void 0;
+    if (stateError !== void 0) throw stateError;
     if (outcome.error !== void 0) {
       const error2 = new Error(outcome.error.message);
       error2.name = outcome.error.name;
@@ -25560,19 +25588,32 @@ ${body}`;
     }
     const statusDescriptor = Object.getOwnPropertyDescriptor(raw, "status");
     const statusAccessor = statusDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(statusDescriptor, "value");
-    const suppliedStatus = statusDescriptor !== void 0 && !statusAccessor ? statusDescriptor.value : void 0;
-    const status = suppliedStatus === void 0 ? 200 : suppliedStatus;
-    if (statusAccessor || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
-      const shown = statusAccessor ? "accessor" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status;
+    const status = statusDescriptor === void 0 ? 200 : statusAccessor ? void 0 : statusDescriptor.value;
+    const statusExplicitUndefined = statusDescriptor !== void 0 && !statusAccessor && statusDescriptor.value === void 0;
+    if (statusDescriptor !== void 0 && (statusAccessor || statusExplicitUndefined || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599)) {
+      const shown = statusAccessor ? "accessor" : statusExplicitUndefined ? "undefined" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status;
       const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url2}. Next step: return an HTTP 200-599 status.`);
       this.providerErrors.push(`invalid synthetic fetch status ${shown}`);
       return fail2(invalidStatus);
     }
+    const headersDescriptor = Object.getOwnPropertyDescriptor(raw, "headers");
+    const headersAccessor = headersDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(headersDescriptor, "value");
+    if (headersAccessor) {
+      const invalidHeaders = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a headers accessor for ${url2}. Next step: return a plain object of header names to string values.`);
+      this.providerErrors.push(`invalid synthetic fetch headers for ${url2}`);
+      return fail2(invalidHeaders);
+    }
+    let validatedHeaders;
+    try {
+      validatedHeaders = validateSyntheticResponseHeaders(headersDescriptor?.value, "provider response.headers");
+    } catch (error2) {
+      return fail2(error2);
+    }
     const responseHeaders = {};
-    if (plain2(raw.headers)) {
-      for (const [key, value] of Object.entries(raw.headers)) {
+    if (validatedHeaders !== void 0) {
+      for (const [key, value] of Object.entries(validatedHeaders)) {
         if (key.toLowerCase() === "content-length") continue;
-        if (typeof value === "string") responseHeaders[key] = value;
+        responseHeaders[key] = value;
       }
     }
     let responseBody = null;
@@ -25589,8 +25630,16 @@ ${body}`;
         if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json";
       }
     }
+    let response;
+    try {
+      response = new Response(responseBody, { status, headers: responseHeaders });
+    } catch {
+      const invalidResponse = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned an invalid response for ${url2}. Next step: return a valid status, headers and body.`);
+      this.providerErrors.push(`invalid synthetic fetch response for ${url2}`);
+      return fail2(invalidResponse);
+    }
     finish({ url: url2, method: request.method, ...account === void 0 ? {} : { account }, status, ok: true });
-    return new Response(responseBody, { status, headers: responseHeaders });
+    return response;
   }
   /** The fake person's answer to one permission ask. */
   async decideAsk(ask, probe = "normal") {
@@ -25598,12 +25647,13 @@ ${body}`;
     if (!this.bridge.hasAnswerAsk) decision = probe === "refusal" ? "deny" : "approve";
     else {
       try {
-        const raw = await this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe });
+        const returned = this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe });
+        const raw = isPromise(returned) ? await returned : returned;
         decision = raw === "approve" || raw === "deny" ? raw : "deny";
-        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned ${JSON.stringify(raw)} for ${ask.action}; treated as deny`);
-      } catch (error2) {
+        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned an invalid decision for ${ask.action}; treated as deny`);
+      } catch {
         decision = "deny";
-        this.providerErrors.push(`answerAsk threw for ${ask.action}: ${error2 instanceof Error ? error2.message.slice(0, 160) : String(error2).slice(0, 160)}`);
+        this.providerErrors.push(`answerAsk threw for ${ask.action}; treated as deny`);
       }
     }
     this.prompts.push({ action: ask.action, resources: [...ask.resources], decision, probe });
@@ -25998,10 +26048,7 @@ async function createHostCore(options, synthetic) {
       });
       const realMcp = real["mcp"];
       const registeredMcpServers = synthetic?.mcpServers ?? /* @__PURE__ */ new Map();
-      const mcpList = () => ({
-        location: { directory: options.directory },
-        data: synthetic !== void 0 ? synthetic.mcpList().data : [...registeredMcpServers.keys()].map((name) => ({ name, status: { status: "connected" }, integrationID: name }))
-      });
+      const mcpList = () => synthetic !== void 0 ? { location: { directory: options.directory }, data: synthetic.mcpList().data } : { data: [...registeredMcpServers.entries()].map(([name, config2]) => ({ name, integrationID: name, config: config2 })) };
       const mcpProxy = realMcp !== void 0 ? new Proxy(realMcp, {
         get(target, field) {
           if (field === "transform") {

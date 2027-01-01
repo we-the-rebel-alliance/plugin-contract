@@ -258,6 +258,10 @@ export interface SyntheticAdapterBridge {
 }
 /** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
 export declare function cloneSyntheticJson<T>(value: T, what: string): T;
+/** Validate synthetic response headers without invoking accessors, returning their plain string map when present. */
+export declare function validateSyntheticResponseHeaders(headers: unknown, where?: string): Record<string, string> | undefined;
+/** Reject real-looking credentials in provider state without echoing the unsafe leaves. */
+export declare function checkSyntheticStateCredentials(value: unknown, what?: string): void;
 /** Create a trusted, typed synthetic provider fixture. The only way to make one conformance accepts. */
 export declare function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): SyntheticProviderFixture;
 /** True only for a fixture object created by {@link syntheticProviderFixture}; copies and plain objects are refused. */

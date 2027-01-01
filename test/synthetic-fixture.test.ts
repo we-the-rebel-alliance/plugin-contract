@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { runConformance, syntheticProviderFixture, t1, isTrustedSyntheticFixture, type SyntheticMcpCall, type SyntheticMcpStatus, type SyntheticProviderContext, type UnprovenCheck } from "../src/conformance.ts"
 import { grantAliasFindings, hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
 import { createHost, createHostCore } from "../src/internal/host/index.ts"
-import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
+import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge, type SyntheticRuntimeView } from "../src/internal/synthetic.ts"
 import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import { createHost as createPublicHost, main } from "../src/kit.ts"
 import { buildLazyStubSource, type LazyPluginSpec } from "../src/lazy.ts"
@@ -453,6 +453,7 @@ describe("the trusted synthetic provider fixture", () => {
     ;(extraArrayKey as unknown as Record<string, unknown>)["extra"] = "b"
     const hiddenField = Object.defineProperty({ endpoint: "https://api.example.test" }, "hidden", { value: "x", enumerable: false })
     const symbolField = { endpoint: "https://api.example.test", [Symbol("hidden")]: "x" }
+    const voidAccessor = Object.defineProperty({}, "field", { enumerable: true, get: undefined, set: undefined } as unknown as PropertyDescriptor)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Date() } as never }), /ordinary JSON object/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: new CustomOptions() as never }), /ordinary JSON object/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Map() } as never }), /ordinary JSON object/)
@@ -460,6 +461,9 @@ describe("the trusted synthetic provider fixture", () => {
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: inheritedToJson as never }), /ordinary JSON object/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: getterOptions as never }), /data property, not a getter or setter/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: setterOptions as never }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: voidAccessor as never }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: { record: voidAccessor } }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { probe: { record: [voidAccessor] } } }), /data property, not a getter or setter/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { list: sparse } as never }), /sparse array hole/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { list: extraArrayKey } as never }), /extra field/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: hiddenField as never }), /enumerable field/)
@@ -2197,7 +2201,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
     try {
       assert.equal(run.failure, undefined, run.failure ?? "")
-      const synthetic = run.synthetic
+      const synthetic: SyntheticRuntimeView = run.synthetic as SyntheticRuntimeView
       assert.ok(synthetic)
       const status = await run.call("status", {}, { rules })
       assert.equal(status.ok, true, status.ok ? "" : status.message)
@@ -2235,6 +2239,388 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
           }
         }
       }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost defaults fetch status only when omitted and rejects present invalid status descriptors", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    const cases = ["omitted", "ok", "missing-sync", "missing-async", "missing-null-prototype", "getter", "setter", "void-accessor", "hidden", "null", "array", "number-string", "body-key"] as const
+    let trial: (typeof cases)[number] = "omitted"
+    let invoked = 0
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { posted: false },
+      fetch(_request, ctx) {
+        ctx.state["posted"] = true
+        ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+        const body = { id: "P1" }
+        const trap = (): number => {
+          invoked += 1
+          return 200
+        }
+        switch (trial) {
+          case "omitted":
+            return { body }
+          case "ok":
+            return { status: 200, body }
+          case "missing-sync":
+            return { status: undefined, body } as never
+          case "missing-async":
+            return Promise.resolve({ status: undefined, body }) as never
+          case "missing-null-prototype":
+            return Object.assign(Object.create(null) as Record<string, unknown>, { body, status: undefined }) as never
+          case "getter":
+            return Object.defineProperty({ body }, "status", { enumerable: true, get: trap }) as never
+          case "setter":
+            return Object.defineProperty({ body }, "status", { enumerable: true, set: trap as never }) as never
+          case "void-accessor":
+            return Object.defineProperty({ body }, "status", { enumerable: true, get: undefined, set: undefined } as unknown as PropertyDescriptor) as never
+          case "hidden":
+            return Object.defineProperty({ body }, "status", { enumerable: false, value: 200 }) as never
+          case "null":
+            return { status: null, body } as never
+          case "array":
+            return { status: [200], body } as never
+          case "number-string":
+            return { status: "200", body } as never
+          case "body-key":
+            return { body: { ...body, status: "open" } } as never
+          default:
+            throw new Error("unknown case")
+        }
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic: SyntheticRuntimeView = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      const status = await run.call("status", {}, { rules })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+      for (const current of cases) {
+        trial = current
+        invoked = 0
+        await synthetic!.resetState()
+        const effectsBefore = synthetic!.effects.length
+        const reply = await run.call("ask_read", { account: "work" }, { rules })
+        const delta = synthetic!.effects.slice(effectsBefore)
+        const valid = ["omitted", "ok", "body-key"].includes(current)
+        assert.equal(synthetic!.state["posted"], true, `${current}: mutated state survives`)
+        assert.equal(delta.length, 1, `${current}: recorded effect survives`)
+        assert.equal(delta[0]?.target, "P1", `${current}: effect target`)
+        assert.equal(invoked, 0, `${current}: status accessors/coercion never run`)
+        assert.equal(reply.ok, valid, `${current}: expected reply ok=${String(valid)}, got ${JSON.stringify(reply)}`)
+        if (valid) {
+          const output = reply.ok ? (reply.output as { id?: unknown; status?: unknown }) : undefined
+          assert.equal(output?.id, "P1", `${current}: body output intact`)
+          if (current === "body-key") assert.equal(output?.status, "open", `${current}: body status field remains data`)
+        }
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost rejects unsafe provider state without discarding effects or leaking credentials", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    const fakeToken = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+    let throwAfter = true
+    const answer = (ctx: SyntheticProviderContext, path: "fetch" | "mcp"): unknown => {
+      ctx.state["applied"] = { id: "P1", toJSON: false }
+      ctx.state["token"] = fakeToken
+      ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1", detail: { accounts: [1] } })
+      if (throwAfter) throw new Error("No response after effect")
+      const body = { id: "P1", toJSON: false }
+      return path === "mcp" ? body : { status: 200, body }
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { applied: null },
+      fetch(_request, ctx) {
+        return answer(ctx, "fetch") as never
+      },
+      mcp: {
+        tools: [{ name: "send_file", mutating: true }],
+        call(_call, ctx) {
+          return answer(ctx, "mcp")
+        },
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic: SyntheticRuntimeView = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      const status = await run.call("status", {}, { rules })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+      for (const currentPath of ["fetch", "mcp"] as const) {
+        for (const currentThrow of [true, false]) {
+          throwAfter = currentThrow
+          await synthetic!.resetState()
+          const effectsBefore = synthetic!.effects.length
+          const requestsBefore = synthetic!.requests.length
+          const reply = currentPath === "mcp"
+            ? await run.invokeMcp!({ server: "fixture-work", tool: "send_file", arguments: {}, account: "work", rules })
+            : await run.call("ask_read", { account: "work" }, { rules })
+          const delta = synthetic!.effects.slice(effectsBefore)
+          assert.equal(reply.ok, false, `${currentPath}/throw=${String(currentThrow)}: unsafe state is rejected`)
+          assert.equal(delta.length, 1, `${currentPath}/throw=${String(currentThrow)}: valid recorded effect stays visible`)
+          assert.equal(delta[0]?.operation, "probe.write")
+          assert.equal(delta[0]?.target, "P1")
+          assert.deepEqual(delta[0]?.detail, { accounts: [1] })
+          assert.equal(synthetic!.state["applied"], null, `${currentPath}/throw=${String(currentThrow)}: unsafe state is not applied`)
+          if (currentPath === "fetch") {
+            const requests = synthetic!.requests.slice(requestsBefore)
+            assert.equal(requests.length, 1)
+            assert.equal(requests[0]?.ok, false, "fetch records failure, never success")
+          }
+          const exposed = JSON.stringify({ reply, state: synthetic!.state, effects: delta, providerErrors: synthetic!.providerErrors })
+          assert.equal(exposed.includes(fakeToken), false, "unsafe credential leaf never appears in reply, state, effects or errors")
+        }
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost answerAsk only awaits native promises and preserves async decisions", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "fixture.ask_read", resource: "*", effect: "ask" as const }]
+    let mode = "then-getter"
+    let touched = 0
+    const answerAsk = (): unknown => {
+      if (mode === "then-getter") {
+        return Object.defineProperty({}, "then", {
+          enumerable: true,
+          get() {
+            touched += 1
+            return () => "approve"
+          },
+        })
+      }
+      if (mode === "thenable-function") {
+        return {
+          then() {
+            touched += 1
+            return "approve"
+          },
+        }
+      }
+      if (mode === "throw-coerce") {
+        throw {
+          [Symbol.toPrimitive]() {
+            touched += 1
+            return "approve"
+          },
+        }
+      }
+      if (mode === "sync-approve") return "approve"
+      if (mode === "async-approve") return Promise.resolve("approve")
+      return Promise.resolve("deny")
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: {},
+      fetch(_request, ctx) {
+        ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+        return { status: 200, body: { id: "P1" } }
+      },
+      answerAsk: answerAsk as never,
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic: SyntheticRuntimeView = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      for (const current of ["then-getter", "thenable-function", "throw-coerce", "async-deny", "sync-approve", "async-approve"]) {
+        mode = current
+        touched = 0
+        const effectsBefore = synthetic!.effects.length
+        const requestsBefore = synthetic!.requests.length
+        const reply = await run.call("ask_read", { account: "work" }, { rules, askProbe: "refusal" })
+        const approved = current === "sync-approve" || current === "async-approve"
+        assert.equal(touched, 0, `${current}: malformed answer then/coercion never run`)
+        assert.equal(reply.ok, approved, `${current}: expected ok=${String(approved)}, got ${JSON.stringify(reply)}`)
+        assert.equal(synthetic!.effects.length - effectsBefore, approved ? 1 : 0, `${current}: effect visibility`)
+        assert.equal(synthetic!.requests.length - requestsBefore, approved ? 1 : 0, `${current}: provider request visibility`)
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost validates response headers before recording success", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    let trial = "valid"
+    let invoked = 0
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { posted: false },
+      fetch(_request, ctx) {
+        ctx.state["posted"] = true
+        ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+        const body = { id: "P1", status: "open" }
+        switch (trial) {
+          case "valid":
+            return { status: 200, headers: { "x-test": "ok" }, body }
+          case "omitted":
+            return { status: 200, body }
+          case "undefined-headers":
+            return { status: 200, headers: undefined, body } as never
+          case "array-empty":
+            return { status: 200, headers: [], body } as never
+          case "array-pairs":
+            return { status: 200, headers: [["x-test", "ok"]], body } as never
+          case "null":
+            return { status: 200, headers: null, body } as never
+          case "string":
+            return { status: 200, headers: "x-test: ok", body } as never
+          case "number-value":
+            return { status: 200, headers: { "x-test": 1 }, body } as never
+          case "undefined-value":
+            return { status: 200, headers: { "x-test": undefined }, body } as never
+          case "bad-name":
+            return { status: 200, headers: { "bad name": "ok" }, body }
+          case "empty-name":
+            return { status: 200, headers: { "": "ok" }, body }
+          case "bad-value":
+            return { status: 200, headers: { "x-test": "bad\nvalue" }, body }
+          case "high-byte":
+            return { status: 200, headers: { "x-test": "bad\u0100value" }, body }
+          case "header-accessor":
+            return {
+              status: 200,
+              headers: Object.defineProperty({}, "x-test", { enumerable: true, get: undefined, set: undefined } as unknown as PropertyDescriptor),
+              body,
+            } as never
+          case "headers-getter":
+            return {
+              status: 200,
+              body,
+              get headers() {
+                invoked += 1
+                return {}
+              },
+            } as never
+          default:
+            throw new Error("unknown case")
+        }
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic: SyntheticRuntimeView = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      const status = await run.call("status", {}, { rules })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+      const cases = [
+        "valid",
+        "omitted",
+        "undefined-headers",
+        "array-empty",
+        "array-pairs",
+        "null",
+        "string",
+        "number-value",
+        "undefined-value",
+        "bad-name",
+        "empty-name",
+        "bad-value",
+        "high-byte",
+        "header-accessor",
+        "headers-getter",
+      ]
+      const valid = new Set(["valid", "omitted", "undefined-headers"])
+      for (const current of cases) {
+        trial = current
+        invoked = 0
+        await synthetic!.resetState()
+        const effectsBefore = synthetic!.effects.length
+        const requestsBefore = synthetic!.requests.length
+        const reply = await run.call("ask_read", { account: "work" }, { rules })
+        const expectOK = valid.has(current)
+        assert.equal(invoked, 0, `${current}: header getters/accessors never run`)
+        assert.equal(reply.ok, expectOK, `${current}: expected ok=${String(expectOK)}, got ${JSON.stringify(reply)}`)
+        assert.equal(synthetic!.state["posted"], true, `${current}: state evidence survives`)
+        const delta = synthetic!.effects.slice(effectsBefore)
+        assert.equal(delta.length, 1, `${current}: effect evidence survives`)
+        assert.equal(delta[0]?.target, "P1")
+        const requests = synthetic!.requests.slice(requestsBefore)
+        assert.equal(requests.length, 1, `${current}: one fetch request recorded`)
+        assert.equal(requests[0]?.ok, expectOK, `${current}: request success only after Response construction`)
+        if (expectOK) {
+          const output = reply.ok ? (reply.output as { id?: unknown; status?: unknown }) : undefined
+          assert.equal(output?.id, "P1")
+          assert.equal(output?.status, "open")
+        }
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("no-fixture host preserves prior mcp.list server shape without synthetic statuses", { skip: skipHost, timeout: 120_000 }, async () => {
+    const directory = copyOf(fixtureDirectory)
+    const entry = join(directory, "index.js")
+    let source = readFileSync(entry, "utf8")
+    const marker = "    assertHost(context, manifest)\n"
+    assert.ok(source.includes(marker))
+    source = source.replace(
+      marker,
+      `    assertHost(context, manifest)\n    await context.mcp?.transform?.((editor) => {\n      editor?.set?.("alpha", { type: "remote", url: "https://alpha.example.test/mcp", disabled: true })\n      editor?.set?.("beta", { type: "local", command: ["echo"] })\n    })\n    observedMcpList = await context.mcp?.list?.()\n`,
+    )
+    const handlersMarker = "const handlers = {\n"
+    assert.ok(source.includes(handlersMarker))
+    source = source.replace(handlersMarker, "let observedMcpList\n" + handlersMarker)
+    const probeNeedle = `  probe: {\n    description: "Read the signed-in owner.",\n    input: EMPTY,\n    output: OBJECT,\n    run: async (_input, call) => ({ account: call.account, owner: owners[call.account] ?? owners.work, trust: "untrusted" }),\n  },`
+    assert.ok(source.includes(probeNeedle))
+    source = source.replace(probeNeedle, `  probe: {\n    description: "Read the signed-in owner.",\n    input: EMPTY,\n    output: OBJECT,\n    run: async () => ({ mcp: observedMcpList }),\n  },`)
+    writeFileSync(entry, source)
+    const manifest = manifestOf(directory)
+    const run = await createPublicHost({
+      directory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest,
+      options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } },
+    })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const reply = await run.call("probe", { account: "work" }, { rules: [{ action: "*", resource: "*", effect: "allow" }] })
+      assert.equal(reply.ok, true, reply.ok ? "" : reply.message)
+      const mcp = (reply.ok ? reply.output : undefined) as { mcp?: { data?: Array<Record<string, unknown>>; location?: unknown } } | undefined
+      assert.ok(mcp?.mcp)
+      assert.equal(Object.hasOwn(mcp.mcp, "location"), false, "no-fixture list keeps the prior no-location shape")
+      assert.deepEqual(mcp.mcp.data, [
+        { name: "alpha", integrationID: "alpha", config: { type: "remote", url: "https://alpha.example.test/mcp", disabled: true } },
+        { name: "beta", integrationID: "beta", config: { type: "local", command: ["echo"] } },
+      ])
+      for (const server of mcp.mcp.data ?? []) assert.equal(Object.hasOwn(server, "status"), false, "no-fixture servers never claim connected status")
     } finally {
       await run.close()
     }

@@ -3013,7 +3013,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
-      if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
       validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined);
     }
@@ -3027,7 +3027,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
     if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`);
-    if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
@@ -3066,6 +3066,25 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
 }
 function cloneSyntheticJson(value, what) {
   return cloneJson(value, what, false, true);
+}
+function validateSyntheticResponseHeaders(headers, where = "provider response.headers") {
+  if (headers === void 0) return void 0;
+  if (!plain(headers) || Array.isArray(headers)) invalid(`${where} must be an object of HTTP header names to string values`);
+  const prototype = Object.getPrototypeOf(headers);
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object of HTTP headers`);
+  const record = {};
+  for (const key of Reflect.ownKeys(headers)) {
+    if (typeof key !== "string") invalid(`${where} must not contain symbol fields`);
+    const descriptor = Object.getOwnPropertyDescriptor(headers, key);
+    if (descriptor === void 0) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) invalid(`${where} contains an invalid HTTP header name`);
+    if (typeof descriptor.value !== "string") invalid(`${childPath(where, key)} must be a string HTTP header value`);
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(descriptor.value)) invalid(`${where} contains an invalid HTTP header value`);
+    record[key] = descriptor.value;
+  }
+  return record;
 }
 function checkReservedOptionKeys(value, where) {
   if (Array.isArray(value)) {
@@ -3162,6 +3181,9 @@ function checkNoRealCredentials(value, where) {
     }
     checkNoRealCredentials(item, path);
   }
+}
+function checkSyntheticStateCredentials(value, what = "provider state") {
+  checkNoRealCredentials(value, what);
 }
 function deepFreeze(value, seen = /* @__PURE__ */ new WeakSet()) {
   if (typeof value !== "object" || value === null) return value;
@@ -3665,7 +3687,8 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     const ask = payload["ask"];
     if (adapters.answerAsk === void 0) return "deny";
     try {
-      const decision = await adapters.answerAsk(ask);
+      const returned = adapters.answerAsk(ask);
+      const decision = isPromise(returned) ? await returned : returned;
       return decision === "approve" || decision === "deny" ? decision : "deny";
     } catch {
       return "deny";
@@ -3699,22 +3722,27 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
   };
   const errorOutcome = (error2) => {
     let outcomeState;
+    let stateProblem;
     try {
       outcomeState = cloneSyntheticJson(context.state, "provider state");
-    } catch {
+      checkSyntheticStateCredentials(outcomeState, "provider state");
+    } catch (stateError) {
       outcomeState = initialState;
+      stateProblem = stateError;
     }
     const outcomeEffects = cloneSyntheticJson(effects, "provider effects");
     return {
       state: outcomeState,
       effects: outcomeEffects,
       ...uncertainFired ? { uncertainFired: true } : {},
-      error: serializeAdapterError(error2)
+      error: serializeAdapterError(stateProblem ?? error2)
     };
   };
   const finish = (extra) => {
     try {
+      if (extra.response !== void 0) validateAdapterResponseFields(extra.response);
       const outcomeState = cloneSyntheticJson(context.state, "provider state");
+      checkSyntheticStateCredentials(outcomeState, "provider state");
       const outcomeEffects = cloneSyntheticJson(effects, "provider effects");
       const response = extra.response === void 0 ? void 0 : cloneSyntheticJson(extra.response, "provider response");
       const output = extra.output === void 0 ? void 0 : cloneSyntheticJson(extra.output, "provider output");
@@ -3747,6 +3775,25 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     throw new Error(`the worker sent an unknown adapter control ${kind}`);
   } catch (error2) {
     return errorOutcome(error2);
+  }
+}
+function validateAdapterResponseFields(response) {
+  if (typeof response !== "object" || response === null) return;
+  const statusDescriptor = Object.getOwnPropertyDescriptor(response, "status");
+  if (statusDescriptor !== void 0) {
+    if (!Object.prototype.hasOwnProperty.call(statusDescriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a data property, not a getter or setter. Next step: return an HTTP 200-599 status or omit status.");
+    }
+    if (statusDescriptor.value === void 0) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a number when present; omit status to use the default 200. Next step: return an HTTP 200-599 status or omit status.");
+    }
+  }
+  const headersDescriptor = Object.getOwnPropertyDescriptor(response, "headers");
+  if (headersDescriptor !== void 0) {
+    if (!Object.prototype.hasOwnProperty.call(headersDescriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.headers must be a data property, not a getter or setter. Next step: return a plain object of header names to string values or omit headers.");
+    }
+    validateSyntheticResponseHeaders(headersDescriptor.value, "provider response.headers");
   }
 }
 function plainPayload(value) {

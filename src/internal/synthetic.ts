@@ -11,6 +11,7 @@
  * that worker and in the explicit parent/worker controls; credentials are `synthetic-…` values mounted in the worker's
  * own environment and fake integration connections, never the parent process's environment or a real network client.
  */
+import { isPromise } from "node:util/types"
 import { isAlias } from "../accounts/alias.ts"
 import { accountName } from "../accounts/names.ts"
 import { canonicalJson } from "../manifest/canonical.ts"
@@ -332,7 +333,7 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
       if (descriptor === undefined) invalid(`${where}[${index}] must not be a sparse array hole`)
-      if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`)
       validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined)
     }
@@ -346,7 +347,7 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
     if (descriptor === undefined) continue
     if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`)
-    if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`)
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
@@ -391,6 +392,27 @@ function cloneJson<T>(value: T, what: string, strictPrototypeKeys = false, allow
 /** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
 export function cloneSyntheticJson<T>(value: T, what: string): T {
   return cloneJson(value, what, false, true)
+}
+
+/** Validate synthetic response headers without invoking accessors, returning their plain string map when present. */
+export function validateSyntheticResponseHeaders(headers: unknown, where = "provider response.headers"): Record<string, string> | undefined {
+  if (headers === undefined) return undefined
+  if (!plain(headers) || Array.isArray(headers)) invalid(`${where} must be an object of HTTP header names to string values`)
+  const prototype = Object.getPrototypeOf(headers)
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object of HTTP headers`)
+  const record: Record<string, string> = {}
+  for (const key of Reflect.ownKeys(headers)) {
+    if (typeof key !== "string") invalid(`${where} must not contain symbol fields`)
+    const descriptor = Object.getOwnPropertyDescriptor(headers, key)
+    if (descriptor === undefined) continue
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) invalid(`${where} contains an invalid HTTP header name`)
+    if (typeof descriptor.value !== "string") invalid(`${childPath(where, key)} must be a string HTTP header value`)
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(descriptor.value)) invalid(`${where} contains an invalid HTTP header value`)
+    record[key] = descriptor.value
+  }
+  return record
 }
 
 function checkReservedOptionKeys(value: unknown, where: string): void {
@@ -493,6 +515,11 @@ function checkNoRealCredentials(value: unknown, where: string): void {
     }
     checkNoRealCredentials(item, path)
   }
+}
+
+/** Reject real-looking credentials in provider state without echoing the unsafe leaves. */
+export function checkSyntheticStateCredentials(value: unknown, what = "provider state"): void {
+  checkNoRealCredentials(value, what)
 }
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
@@ -898,9 +925,16 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       this.providerErrors.push("adapter outcome has no provider state")
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.")
     }
-    const state = cloneJson(outcome.state, "provider state") as Record<string, unknown>
-    checkNoRealCredentials(state, "provider state")
-    this.state = state
+    let state: Record<string, unknown> | undefined
+    let stateError: unknown
+    try {
+      const candidate = cloneJson(outcome.state, "provider state") as Record<string, unknown>
+      checkNoRealCredentials(candidate, "provider state")
+      state = candidate
+    } catch (error) {
+      stateError = error
+    }
+    if (state !== undefined) this.state = state
     const active = this.active()
     for (const effect of outcome.effects ?? []) {
       const normalized = normalizeSyntheticEffect(
@@ -910,6 +944,7 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       this.effects.push({ ...normalized, ...(active.method === undefined && effect.method === undefined ? {} : { method: active.method ?? effect.method }) })
     }
     if (outcome.uncertainFired === true) this.uncertainArmed = undefined
+    if (stateError !== undefined) throw stateError
     if (outcome.error !== undefined) {
       const error = new Error(outcome.error.message)
       error.name = outcome.error.name
@@ -1084,19 +1119,32 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     }
     const statusDescriptor = Object.getOwnPropertyDescriptor(raw, "status")
     const statusAccessor = statusDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(statusDescriptor, "value")
-    const suppliedStatus = statusDescriptor !== undefined && !statusAccessor ? statusDescriptor.value : undefined
-    const status = suppliedStatus === undefined ? 200 : suppliedStatus
-    if (statusAccessor || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
-      const shown = statusAccessor ? "accessor" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status
+    const status = statusDescriptor === undefined ? 200 : statusAccessor ? undefined : statusDescriptor.value
+    const statusExplicitUndefined = statusDescriptor !== undefined && !statusAccessor && statusDescriptor.value === undefined
+    if (statusDescriptor !== undefined && (statusAccessor || statusExplicitUndefined || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599)) {
+      const shown = statusAccessor ? "accessor" : statusExplicitUndefined ? "undefined" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status
       const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url}. Next step: return an HTTP 200-599 status.`)
       this.providerErrors.push(`invalid synthetic fetch status ${shown}`)
       return fail(invalidStatus)
     }
+    const headersDescriptor = Object.getOwnPropertyDescriptor(raw, "headers")
+    const headersAccessor = headersDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(headersDescriptor, "value")
+    if (headersAccessor) {
+      const invalidHeaders = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a headers accessor for ${url}. Next step: return a plain object of header names to string values.`)
+      this.providerErrors.push(`invalid synthetic fetch headers for ${url}`)
+      return fail(invalidHeaders)
+    }
+    let validatedHeaders: Record<string, string> | undefined
+    try {
+      validatedHeaders = validateSyntheticResponseHeaders(headersDescriptor?.value, "provider response.headers")
+    } catch (error) {
+      return fail(error)
+    }
     const responseHeaders: Record<string, string> = {}
-    if (plain(raw.headers)) {
-      for (const [key, value] of Object.entries(raw.headers)) {
+    if (validatedHeaders !== undefined) {
+      for (const [key, value] of Object.entries(validatedHeaders)) {
         if (key.toLowerCase() === "content-length") continue
-        if (typeof value === "string") responseHeaders[key] = value
+        responseHeaders[key] = value
       }
     }
     let responseBody: string | null = null
@@ -1113,8 +1161,16 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
         if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json"
       }
     }
+    let response: Response
+    try {
+      response = new Response(responseBody, { status, headers: responseHeaders })
+    } catch {
+      const invalidResponse = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned an invalid response for ${url}. Next step: return a valid status, headers and body.`)
+      this.providerErrors.push(`invalid synthetic fetch response for ${url}`)
+      return fail(invalidResponse)
+    }
     finish({ url, method: request.method, ...(account === undefined ? {} : { account }), status, ok: true })
-    return new Response(responseBody, { status, headers: responseHeaders })
+    return response
   }
 
   /** The fake person's answer to one permission ask. */
@@ -1123,12 +1179,13 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     if (!this.bridge.hasAnswerAsk) decision = probe === "refusal" ? "deny" : "approve"
     else {
       try {
-        const raw = await this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe })
+        const returned = this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe })
+        const raw = isPromise(returned) ? await returned : returned
         decision = raw === "approve" || raw === "deny" ? raw : "deny"
-        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned ${JSON.stringify(raw)} for ${ask.action}; treated as deny`)
-      } catch (error) {
+        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned an invalid decision for ${ask.action}; treated as deny`)
+      } catch {
         decision = "deny"
-        this.providerErrors.push(`answerAsk threw for ${ask.action}: ${error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160)}`)
+        this.providerErrors.push(`answerAsk threw for ${ask.action}; treated as deny`)
       }
     }
     this.prompts.push({ action: ask.action, resources: [...ask.resources], decision, probe })

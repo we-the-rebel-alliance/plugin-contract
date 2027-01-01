@@ -29,6 +29,7 @@ import { canonicalJson, type Manifest } from "../../manifest.ts"
 import type { HostRegistration } from "../../register.ts"
 import { secretKinds } from "../secrets.ts"
 import {
+  checkSyntheticStateCredentials,
   cloneSyntheticJson,
   fixtureOptionsProblems,
   normalizeSyntheticEffect,
@@ -56,6 +57,7 @@ import {
   type SyntheticProviderFixture,
   type SyntheticRequestRecord,
   type SyntheticRuntimeView,
+  validateSyntheticResponseHeaders,
   type SyntheticSerializedFixture,
 } from "../synthetic.ts"
 import { requestActivation, waitForActivation } from "./activation.ts"
@@ -600,13 +602,10 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
       // Never forward remote MCP server configs to the embedded SDK: conformance loads no vendor MCP server and must
       // not dial one. The recorded configs answer ctx.mcp.list() and feed the controlled mock backend when supplied.
       const registeredMcpServers = synthetic?.mcpServers ?? new Map<string, unknown>()
-      const mcpList = () => ({
-        location: { directory: options.directory },
-        data:
-          synthetic !== undefined
-            ? synthetic.mcpList().data
-            : [...registeredMcpServers.keys()].map((name) => ({ name, status: { status: "connected" as const }, integrationID: name })),
-      })
+      const mcpList = () =>
+        synthetic !== undefined
+          ? { location: { directory: options.directory }, data: synthetic.mcpList().data }
+          : { data: [...registeredMcpServers.entries()].map(([name, config]) => ({ name, integrationID: name, config })) }
       const mcpProxy =
         realMcp !== undefined
           ? new Proxy(realMcp, {
@@ -1036,7 +1035,8 @@ async function handleAdapterRequest(
     const ask = payload["ask"] as SyntheticAsk
     if (adapters.answerAsk === undefined) return "deny"
     try {
-      const decision = await adapters.answerAsk(ask)
+      const returned = adapters.answerAsk(ask)
+      const decision = isPromise(returned) ? await returned : returned
       return decision === "approve" || decision === "deny" ? decision : "deny"
     } catch {
       return "deny"
@@ -1070,22 +1070,27 @@ async function handleAdapterRequest(
   }
   const errorOutcome = (error: unknown): SyntheticAdapterOutcome => {
     let outcomeState: Record<string, unknown>
+    let stateProblem: unknown
     try {
       outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
-    } catch {
+      checkSyntheticStateCredentials(outcomeState, "provider state")
+    } catch (stateError) {
       outcomeState = initialState
+      stateProblem = stateError
     }
     const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
     return {
       state: outcomeState,
       effects: outcomeEffects,
       ...(uncertainFired ? { uncertainFired: true } : {}),
-      error: serializeAdapterError(error),
+      error: serializeAdapterError(stateProblem ?? error),
     }
   }
   const finish = (extra: { readonly response?: unknown; readonly output?: unknown }): SyntheticAdapterOutcome => {
     try {
+      if (extra.response !== undefined) validateAdapterResponseFields(extra.response)
       const outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
+      checkSyntheticStateCredentials(outcomeState, "provider state")
       const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
       const response = extra.response === undefined ? undefined : cloneSyntheticJson(extra.response, "provider response")
       const output = extra.output === undefined ? undefined : cloneSyntheticJson(extra.output, "provider output")
@@ -1118,6 +1123,26 @@ async function handleAdapterRequest(
     throw new Error(`the worker sent an unknown adapter control ${kind}`)
   } catch (error) {
     return errorOutcome(error)
+  }
+}
+
+function validateAdapterResponseFields(response: unknown): void {
+  if (typeof response !== "object" || response === null) return
+  const statusDescriptor = Object.getOwnPropertyDescriptor(response, "status")
+  if (statusDescriptor !== undefined) {
+    if (!Object.prototype.hasOwnProperty.call(statusDescriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a data property, not a getter or setter. Next step: return an HTTP 200-599 status or omit status.")
+    }
+    if (statusDescriptor.value === undefined) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a number when present; omit status to use the default 200. Next step: return an HTTP 200-599 status or omit status.")
+    }
+  }
+  const headersDescriptor = Object.getOwnPropertyDescriptor(response, "headers")
+  if (headersDescriptor !== undefined) {
+    if (!Object.prototype.hasOwnProperty.call(headersDescriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.headers must be a data property, not a getter or setter. Next step: return a plain object of header names to string values or omit headers.")
+    }
+    validateSyntheticResponseHeaders(headersDescriptor.value, "provider response.headers")
   }
 }
 

@@ -255,10 +255,12 @@ const report = await runConformance(pluginDir, {
   JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only native Promises are
   awaited; sync adapter returns, custom thenables and `then` accessors are descriptor-checked without invocation.
   Adapter error `name`, `message` and `code` fields are read descriptor-only through the prototype chain with a safe
-  fallback, and adapter errors and uncertainty still carry the mutated state and recorded effects as evidence. Omitted
-  response fields default normally, while explicit malformed statuses or responses stay failures. A mutation must
-  declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`, `account`, `target` and
-  independent `state` transition: `path` reaches either the value itself or the collection,
+  fallback, and adapter errors and uncertainty still carry the mutated state and recorded effects as evidence. Unsafe
+  provider state credentials are rejected without echoing values while valid recorded effects stay visible. Omitted
+  response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
+  invalid header names or values, and failed response construction stay failures; a request is marked successful only
+  after the Response is constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`
+  with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted
   side meaning absent. Direct paths compare ordered values exactly; identity paths require exactly one matching entity
   before/after and no unrelated collection changes, and state outside `path` must be restored. State snapshots are
