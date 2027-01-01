@@ -339,12 +339,13 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
   if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`)
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
-    if (key === "toJSON") invalid(`${where} must not define toJSON`)
-    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
     if (descriptor === undefined) continue
+    if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`)
     if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
+    if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`)
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
     validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys)
   }
   seen.delete(value)
@@ -753,13 +754,14 @@ export function normalizeSyntheticEffect(
   }
   if (aliases.length > 0 && !aliases.includes(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} is not one of ${aliases.join(", ")}`)
   if (!isAlias(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be a valid lowercase alias`)
-  if (detail !== undefined) checkNoRealCredentials(detail, `${where}.detail`)
+  const clonedDetail = detail === undefined ? {} : (cloneJson(detail, `${where}.detail`) as Record<string, unknown>)
+  if (detail !== undefined) checkNoRealCredentials(clonedDetail, `${where}.detail`)
   return {
     operation,
     account,
     target,
     ...(context.method === undefined ? {} : { method: context.method }),
-    detail: detail === undefined ? {} : (cloneJson(detail, `${where}.detail`) as Record<string, unknown>),
+    detail: clonedDetail,
   }
 }
 
@@ -866,8 +868,9 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       this.providerErrors.push("adapter outcome has no provider state")
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.")
     }
-    checkNoRealCredentials(outcome.state, "provider state")
-    this.state = cloneJson(outcome.state, "provider state") as Record<string, unknown>
+    const state = cloneJson(outcome.state, "provider state") as Record<string, unknown>
+    checkNoRealCredentials(state, "provider state")
+    this.state = state
     const active = this.active()
     for (const effect of outcome.effects ?? []) {
       const normalized = normalizeSyntheticEffect(
@@ -955,8 +958,9 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     try {
       const outcome = await this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") as Record<string, unknown> }, this.callContext())
       this.absorb(outcome)
+      const output = outcome.output === undefined ? undefined : cloneJson(outcome.output, "provider output")
       record.ok = true
-      return outcome.output === undefined ? { ok: true } : outcome.output
+      return output === undefined ? { ok: true } : output
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error)
       this.providerErrors.push(`mcp ${call.tool}: ${text.slice(0, 200)}`)
@@ -1065,7 +1069,13 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     if (raw.body !== undefined && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
       if (typeof raw.body === "string") responseBody = raw.body
       else {
-        responseBody = JSON.stringify(raw.body)
+        let body: unknown
+        try {
+          body = cloneJson(raw.body, "provider response body")
+        } catch (error) {
+          return fail(error)
+        }
+        responseBody = JSON.stringify(body)
         if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json"
       }
     }

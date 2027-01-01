@@ -25152,12 +25152,13 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
   if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`);
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
-    if (key === "toJSON") invalid(`${where} must not define toJSON`);
-    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
+    if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`);
     if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
+    if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
   }
   seen.delete(value);
@@ -25271,13 +25272,14 @@ function normalizeSyntheticEffect(input, context) {
   }
   if (aliases.length > 0 && !aliases.includes(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} is not one of ${aliases.join(", ")}`);
   if (!isAlias(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be a valid lowercase alias`);
-  if (detail2 !== void 0) checkNoRealCredentials(detail2, `${where}.detail`);
+  const clonedDetail = detail2 === void 0 ? {} : cloneJson(detail2, `${where}.detail`);
+  if (detail2 !== void 0) checkNoRealCredentials(clonedDetail, `${where}.detail`);
   return {
     operation,
     account,
     target,
     ...context.method === void 0 ? {} : { method: context.method },
-    detail: detail2 === void 0 ? {} : cloneJson(detail2, `${where}.detail`)
+    detail: clonedDetail
   };
 }
 var SyntheticRuntime = class {
@@ -25364,8 +25366,9 @@ var SyntheticRuntime = class {
       this.providerErrors.push("adapter outcome has no provider state");
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.");
     }
-    checkNoRealCredentials(outcome.state, "provider state");
-    this.state = cloneJson(outcome.state, "provider state");
+    const state = cloneJson(outcome.state, "provider state");
+    checkNoRealCredentials(state, "provider state");
+    this.state = state;
     const active = this.active();
     for (const effect of outcome.effects ?? []) {
       const normalized = normalizeSyntheticEffect(
@@ -25446,8 +25449,9 @@ var SyntheticRuntime = class {
     try {
       const outcome = await this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") }, this.callContext());
       this.absorb(outcome);
+      const output = outcome.output === void 0 ? void 0 : cloneJson(outcome.output, "provider output");
       record3.ok = true;
-      return outcome.output === void 0 ? { ok: true } : outcome.output;
+      return output === void 0 ? { ok: true } : output;
     } catch (error2) {
       const text3 = error2 instanceof Error ? error2.message : String(error2);
       this.providerErrors.push(`mcp ${call.tool}: ${text3.slice(0, 200)}`);
@@ -25555,7 +25559,13 @@ ${body}`;
     if (raw.body !== void 0 && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
       if (typeof raw.body === "string") responseBody = raw.body;
       else {
-        responseBody = JSON.stringify(raw.body);
+        let body2;
+        try {
+          body2 = cloneJson(raw.body, "provider response body");
+        } catch (error2) {
+          return fail2(error2);
+        }
+        responseBody = JSON.stringify(body2);
         if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json";
       }
     }

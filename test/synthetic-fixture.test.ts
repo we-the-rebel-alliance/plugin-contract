@@ -545,6 +545,125 @@ describe("the trusted synthetic provider fixture", () => {
     assert.match(arraySecret?.message ?? "", /options\.endpoints\[1\] must not contain a real credential/)
   })
 
+  test("provider state, inputs and adapter results keep non-callable data toJSON while options and status stay strict", async () => {
+    let serializerCalls = 0
+    let getterCalls = 0
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      state: {
+        projects: [{ id: "P1", toJSON: false }],
+        parsed: JSON.parse('{"project":{"toJSON":false}}') as Record<string, unknown>,
+      },
+      inputs: {
+        save: { project: { id: "P1", toJSON: false } },
+        inspect: { project: { id: "P1", toJSON: "plain-property" } },
+      },
+    })
+    assert.deepEqual(fixture.state["projects"], [{ id: "P1", toJSON: false }])
+    assert.equal(Object.hasOwn((fixture.state["projects"] as unknown[])[0] as object, "toJSON"), true)
+    assert.equal((fixture.state["projects"] as Array<{ toJSON: unknown }>)[0]?.toJSON, false)
+    assert.deepEqual(fixture.state["parsed"], { project: { toJSON: false } })
+    assert.equal(Object.hasOwn((fixture.state["parsed"] as { project: object }).project, "toJSON"), true)
+    assert.deepEqual(fixture.inputs["save"], { project: { id: "P1", toJSON: false } })
+    assert.deepEqual(fixture.inputs["inspect"], { project: { id: "P1", toJSON: "plain-property" } })
+    assert.equal(JSON.stringify(fixture.state["projects"]), '[{"id":"P1","toJSON":false}]')
+
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { project: { toJSON: false } } }), /must not define toJSON/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { project: { toJSON: "plain-property" } } }), /must not define toJSON/)
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "connected", toJSON: false } as never } }),
+      /must not define toJSON/,
+    )
+
+    const stateSerializer = { projects: [{ id: "P1", toJSON() { serializerCalls += 1; return {} } }] }
+    const inputSerializer = { save: { project: { id: "P1", toJSON() { serializerCalls += 1; return {} } } } }
+    const stateGetter = { projects: [Object.defineProperty({ id: "P1" }, "toJSON", { enumerable: true, get() { getterCalls += 1; return false } })] }
+    const inputGetter = { save: { project: Object.defineProperty({ id: "P1" }, "toJSON", { enumerable: true, get() { getterCalls += 1; return false } }) } }
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: stateSerializer }), /not a callable serializer/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: inputSerializer }), /not a callable serializer/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: stateGetter }), /data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: inputGetter }), /data property, not a getter or setter/)
+    assert.equal(serializerCalls, 0, "callable provider serializers never run")
+    assert.equal(getterCalls, 0, "provider toJSON getters never run")
+
+    const spec = syntheticFixtureSpec(fixture)
+    assert.ok(spec)
+    const bridge = (state: Record<string, unknown>, body: unknown = { project: { id: "P1", toJSON: false } }): SyntheticAdapterBridge => ({
+      hasFetch: true,
+      hasAnswerAsk: false,
+      hasMcpCall: false,
+      async fetch() {
+        return {
+          response: { status: 200, body },
+          state,
+          effects: [{ operation: "project.update", target: "P1", detail: { project: { toJSON: false } } }],
+        }
+      },
+      async ask() { return "deny" },
+      async mcpCall() { throw new Error("unused") },
+    })
+    const runtime = new SyntheticRuntime({
+      spec: spec!,
+      pluginName: "fixture",
+      bridge: bridge({ projects: [{ id: "P1", toJSON: false }] }),
+    })
+    const response = await runtime.handleFetch("https://api.example.test/projects")
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { project: { id: "P1", toJSON: false } })
+    assert.deepEqual(runtime.state["projects"], [{ id: "P1", toJSON: false }])
+    assert.equal(Object.hasOwn((runtime.state["projects"] as unknown[])[0] as object, "toJSON"), true)
+    assert.deepEqual(runtime.effects[0]?.detail, { project: { toJSON: false } })
+    assert.equal(Object.hasOwn((runtime.effects[0]?.detail as { project: object }).project, "toJSON"), true)
+
+    const outcomeSerializerState = { projects: [{ id: "P1", toJSON() { serializerCalls += 1; return {} } }] }
+    const badSerializerRuntime = new SyntheticRuntime({ spec: spec!, pluginName: "fixture", bridge: bridge(outcomeSerializerState) })
+    await assert.rejects(badSerializerRuntime.handleFetch("https://api.example.test/projects"), /not a callable serializer/)
+    const outcomeGetterState = { projects: [Object.defineProperty({ id: "P1" }, "toJSON", { enumerable: true, get() { getterCalls += 1; return false } })] }
+    const badGetterRuntime = new SyntheticRuntime({ spec: spec!, pluginName: "fixture", bridge: bridge(outcomeGetterState) })
+    await assert.rejects(badGetterRuntime.handleFetch("https://api.example.test/projects"), /data property, not a getter or setter/)
+    let responseSerializerCalls = 0
+    const badBodyRuntime = new SyntheticRuntime({
+      spec: spec!,
+      pluginName: "fixture",
+      bridge: bridge(
+        { projects: [{ id: "P1", toJSON: false }] },
+        { project: { id: "P1", toJSON() { responseSerializerCalls += 1; return {} } } },
+      ),
+    })
+    await assert.rejects(badBodyRuntime.handleFetch("https://api.example.test/projects"), /not a callable serializer/)
+    assert.equal(responseSerializerCalls, 0, "callable serializers in adapter response bodies never run")
+
+    const mcpFixture = syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [{ name: "read_project" }] } })
+    const mcpSpec = syntheticFixtureSpec(mcpFixture)
+    assert.ok(mcpSpec)
+    let outputSerializerCalls = 0
+    const mcpRuntime = (output: unknown): SyntheticRuntime =>
+      new SyntheticRuntime({
+        spec: mcpSpec!,
+        pluginName: "fixture",
+        bridge: {
+          hasFetch: false,
+          hasAnswerAsk: false,
+          hasMcpCall: true,
+          async fetch() { throw new Error("unused") },
+          async ask() { return "deny" },
+          async mcpCall() { return { state: {}, effects: [], output } },
+        },
+      })
+    assert.deepEqual(
+      await mcpRuntime({ project: { id: "P1", toJSON: false } }).invokeMcp({ server: "fixture", tool: "read_project", arguments: {} }),
+      { project: { id: "P1", toJSON: false } },
+    )
+    await assert.rejects(
+      mcpRuntime({ project: { id: "P1", toJSON() { outputSerializerCalls += 1; return {} } } }).invokeMcp({ server: "fixture", tool: "read_project", arguments: {} }),
+      /not a callable serializer/,
+    )
+    assert.equal(outputSerializerCalls, 0, "callable serializers in adapter outputs never run")
+    assert.equal(serializerCalls, 0, "callable serializers in adapter results never run")
+    assert.equal(getterCalls, 0, "getters in adapter results never run")
+    assert.deepEqual(badSerializerRuntime.state["projects"], [{ id: "P1", toJSON: false }], "invalid adapter state is not absorbed")
+  })
+
   test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 240_000 }, async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")

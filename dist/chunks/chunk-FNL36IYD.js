@@ -3019,12 +3019,13 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
   if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`);
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`);
-    if (key === "toJSON") invalid(`${where} must not define toJSON`);
-    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === void 0) continue;
+    if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`);
     if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
+    if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
     validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
   }
   seen.delete(value);
@@ -3390,13 +3391,14 @@ function normalizeSyntheticEffect(input, context) {
   }
   if (aliases.length > 0 && !aliases.includes(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} is not one of ${aliases.join(", ")}`);
   if (!isAlias(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be a valid lowercase alias`);
-  if (detail !== void 0) checkNoRealCredentials(detail, `${where}.detail`);
+  const clonedDetail = detail === void 0 ? {} : cloneJson(detail, `${where}.detail`);
+  if (detail !== void 0) checkNoRealCredentials(clonedDetail, `${where}.detail`);
   return {
     operation,
     account,
     target,
     ...context.method === void 0 ? {} : { method: context.method },
-    detail: detail === void 0 ? {} : cloneJson(detail, `${where}.detail`)
+    detail: clonedDetail
   };
 }
 
