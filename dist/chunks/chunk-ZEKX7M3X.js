@@ -1320,6 +1320,112 @@ function parseIntentJsonText(text) {
   }
 }
 var DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
+function skipIntentWhitespace(text, index) {
+  let held = index;
+  while (held < text.length && /\s/.test(text[held])) held += 1;
+  return held;
+}
+function parseIntentStringAt(text, start) {
+  if (text[start] !== '"') return { ok: false };
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '"') {
+      index += 1;
+      try {
+        return { ok: true, value: JSON.parse(text.slice(start, index)), end: index };
+      } catch {
+        return { ok: false };
+      }
+    }
+    if (char === "\\") {
+      index += 1;
+      if (index >= text.length) return { ok: false };
+      const escape = text[index];
+      if (escape === "u") {
+        index += 1;
+        for (let step = 0; step < 4; step += 1) {
+          if (!/[0-9a-fA-F]/.test(text[index] ?? "")) return { ok: false };
+          index += 1;
+        }
+      } else if ('"\\/bfnrt'.includes(escape)) {
+        index += 1;
+      } else {
+        return { ok: false };
+      }
+      continue;
+    }
+    if (char.charCodeAt(0) < 32) return { ok: false };
+    index += 1;
+  }
+  return { ok: false };
+}
+function skipIntentValue(text, start) {
+  let index = skipIntentWhitespace(text, start);
+  if (index >= text.length) return index;
+  const first = text[index];
+  if (first === '"') {
+    const parsed = parseIntentStringAt(text, index);
+    return parsed.ok ? parsed.end : text.length;
+  }
+  if (first === "{" || first === "[") {
+    let depth = 0;
+    while (index < text.length) {
+      const char = text[index];
+      if (char === '"') {
+        const parsed = parseIntentStringAt(text, index);
+        if (!parsed.ok) return text.length;
+        index = parsed.end;
+        continue;
+      }
+      if (char === "{" || char === "[") depth += 1;
+      else if (char === "}" || char === "]") {
+        depth -= 1;
+        if (depth === 0) return index + 1;
+      }
+      index += 1;
+    }
+    return text.length;
+  }
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "," || char === "}") break;
+    index += 1;
+  }
+  return index;
+}
+function rootOperationIdsTolerant(text) {
+  const ids = [];
+  let index = skipIntentWhitespace(text, 0);
+  if (text[index] !== "{") return ids;
+  index += 1;
+  while (index < text.length) {
+    index = skipIntentWhitespace(text, index);
+    if (index >= text.length || text[index] === "}") break;
+    if (text[index] !== '"') break;
+    const key = parseIntentStringAt(text, index);
+    if (!key.ok) break;
+    index = skipIntentWhitespace(text, key.end);
+    if (text[index] !== ":") break;
+    index = skipIntentWhitespace(text, index + 1);
+    if (key.value === "operation_id" && text[index] === '"') {
+      const held = parseIntentStringAt(text, index);
+      if (!held.ok) break;
+      ids.push(held.value);
+      index = held.end;
+    } else {
+      index = skipIntentValue(text, index);
+    }
+    index = skipIntentWhitespace(text, index);
+    if (text[index] === ",") {
+      index += 1;
+      continue;
+    }
+    if (text[index] === "}") break;
+    break;
+  }
+  return ids;
+}
 var DIRECT_INTENT_CANONICAL_SQL = `json_object(
   'action', json_extract(intent_json, '$.action'),
   'at', json_extract(intent_json, '$.at'),
@@ -1332,9 +1438,9 @@ var DIRECT_INTENT_CANONICAL_SQL = `json_object(
   'method', json_extract(intent_json, '$.method'),
   'operation_id', json_extract(intent_json, '$.operation_id')
 )`;
-var SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL AND json_valid(intent_json)";
+var SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL";
 var SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
-var SUSPECT_INTENT_EXPRESSION = `CASE WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
+var SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_valid(intent_json) = 0 THEN 1 WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
 var SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
 var SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
 var SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
@@ -2229,9 +2335,7 @@ function openExecutionJournal(options) {
             const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
             for (const row of suspectRows) {
               if (row.intent_json === null) continue;
-              const parsedIntent = parseIntentJsonText(row.intent_json);
-              if (!parsedIntent.ok) continue;
-              if (parsedIntent.rootOperationIds.some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
+              if (rootOperationIdsTolerant(row.intent_json).some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
             }
           }
         }

@@ -40,8 +40,10 @@ both old and current deterministic plan identities and by raw or opaque operatio
 `intent_json.operation_id`, with normal plan/operation lookup staying indexed and a partial boolean suspect-row index
 triggering a safe fallback scan only for legacy or corrupt rows; its canonical SQL representation detects identifier
 mismatch and any noncanonical intent representation (duplicate or null-first keys, decoded alternate spellings, arbitrary
-whitespace, reordered or missing fields), while healthy rows stay out of the index and opening a journal never copies a
-raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
+whitespace, reordered or missing fields), and invalid intent rows join the suspect index so a tolerant root scanner can
+recover a surviving operation identity without accepting malformed non-identity numbers (such as `1e999`), invalid or
+deep non-identity data, trailing text or a missing final brace. Healthy rows stay out of the index and opening a journal
+never copies a raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
 failed rows stay refused; changed input, method or scope conflicts refuse without exposing the old key. Durable plan,
 operation and intent identities must agree canonically with all redundant intent fields, explicit grant marker presence
 and the creation timestamp; duplicate, escaped, contradictory, invalid or malformed plan/operation/intent/authority/grant
@@ -93,8 +95,10 @@ then emptied at a later deletion, or when the last window closes.
 
 ### Hand a secret from the preview to the commit
 
-A preview handler may answer a field `secret`, with any JSON value. The kit takes it out of the answer and gives it to the
-commit handler as `call.secret`. It is kept in memory only, for as long as the plan is valid.
+A preview handler may answer a field `secret`, with any JSON value. The kit takes the protected own property out of the
+answer before normalising it, including a non-enumerable secret or custom `toJSON()`, and gives it to the commit handler
+as `call.secret`. It is kept in memory only, for as long as the plan is valid. A preview that repeats the secret publicly,
+including through `toJSON()`, is refused before any plan is recorded or persisted; validation diagnostics scrub it.
 
 - **Commit in the same OpenCode window.** After a restart, or in another window, the commit is refused with `PLAN_INVALID`
   and the next step `Preview again.`

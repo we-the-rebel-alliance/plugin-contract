@@ -28,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-5GKZLWX2.js";
+} from "./chunks/chunk-ZEKX7M3X.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1999,18 +1999,19 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     } catch (error) {
       throw entry.item.operationIdField === void 0 ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry);
     }
-    const normalizedResult = normalizeOutput(entry, rawResult);
     let previewSecret = { hasSecret: false, value: void 0 };
-    let resultToValidate = normalizedResult;
-    if (entry.item.plans === true && plain2(normalizedResult)) {
-      const extracted = extractPlanSecret(normalizedResult);
+    let resultToValidate = rawResult;
+    if (entry.item.plans === true && plain2(rawResult)) {
+      const extracted = extractPlanSecret(rawResult);
       resultToValidate = extracted.answer;
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings);
         collectSecretStrings(extracted.secret, secretStrings);
-        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) };
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
       }
     }
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult);
+    resultToValidate = normalizedResult;
     if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }

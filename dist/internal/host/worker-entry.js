@@ -17721,6 +17721,112 @@ function parseIntentJsonText(text3) {
     return { ok: false };
   }
 }
+function skipIntentWhitespace(text3, index) {
+  let held = index;
+  while (held < text3.length && /\s/.test(text3[held])) held += 1;
+  return held;
+}
+function parseIntentStringAt(text3, start) {
+  if (text3[start] !== '"') return { ok: false };
+  let index = start + 1;
+  while (index < text3.length) {
+    const char = text3[index];
+    if (char === '"') {
+      index += 1;
+      try {
+        return { ok: true, value: JSON.parse(text3.slice(start, index)), end: index };
+      } catch {
+        return { ok: false };
+      }
+    }
+    if (char === "\\") {
+      index += 1;
+      if (index >= text3.length) return { ok: false };
+      const escape = text3[index];
+      if (escape === "u") {
+        index += 1;
+        for (let step = 0; step < 4; step += 1) {
+          if (!/[0-9a-fA-F]/.test(text3[index] ?? "")) return { ok: false };
+          index += 1;
+        }
+      } else if ('"\\/bfnrt'.includes(escape)) {
+        index += 1;
+      } else {
+        return { ok: false };
+      }
+      continue;
+    }
+    if (char.charCodeAt(0) < 32) return { ok: false };
+    index += 1;
+  }
+  return { ok: false };
+}
+function skipIntentValue(text3, start) {
+  let index = skipIntentWhitespace(text3, start);
+  if (index >= text3.length) return index;
+  const first = text3[index];
+  if (first === '"') {
+    const parsed = parseIntentStringAt(text3, index);
+    return parsed.ok ? parsed.end : text3.length;
+  }
+  if (first === "{" || first === "[") {
+    let depth = 0;
+    while (index < text3.length) {
+      const char = text3[index];
+      if (char === '"') {
+        const parsed = parseIntentStringAt(text3, index);
+        if (!parsed.ok) return text3.length;
+        index = parsed.end;
+        continue;
+      }
+      if (char === "{" || char === "[") depth += 1;
+      else if (char === "}" || char === "]") {
+        depth -= 1;
+        if (depth === 0) return index + 1;
+      }
+      index += 1;
+    }
+    return text3.length;
+  }
+  while (index < text3.length) {
+    const char = text3[index];
+    if (char === "," || char === "}") break;
+    index += 1;
+  }
+  return index;
+}
+function rootOperationIdsTolerant(text3) {
+  const ids = [];
+  let index = skipIntentWhitespace(text3, 0);
+  if (text3[index] !== "{") return ids;
+  index += 1;
+  while (index < text3.length) {
+    index = skipIntentWhitespace(text3, index);
+    if (index >= text3.length || text3[index] === "}") break;
+    if (text3[index] !== '"') break;
+    const key = parseIntentStringAt(text3, index);
+    if (!key.ok) break;
+    index = skipIntentWhitespace(text3, key.end);
+    if (text3[index] !== ":") break;
+    index = skipIntentWhitespace(text3, index + 1);
+    if (key.value === "operation_id" && text3[index] === '"') {
+      const held = parseIntentStringAt(text3, index);
+      if (!held.ok) break;
+      ids.push(held.value);
+      index = held.end;
+    } else {
+      index = skipIntentValue(text3, index);
+    }
+    index = skipIntentWhitespace(text3, index);
+    if (text3[index] === ",") {
+      index += 1;
+      continue;
+    }
+    if (text3[index] === "}") break;
+    break;
+  }
+  return ids;
+}
 function directIntentMatchesRow(row) {
   if (row.intent_json === null) return false;
   const parsed = parseIntentJsonText(row.intent_json);
@@ -18611,9 +18717,7 @@ function openExecutionJournal(options) {
             const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
             for (const row of suspectRows) {
               if (row.intent_json === null) continue;
-              const parsedIntent = parseIntentJsonText(row.intent_json);
-              if (!parsedIntent.ok) continue;
-              if (parsedIntent.rootOperationIds.some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
+              if (rootOperationIdsTolerant(row.intent_json).some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
             }
           }
         }
@@ -18908,9 +19012,9 @@ CREATE TABLE IF NOT EXISTS grant_uses (
   'method', json_extract(intent_json, '$.method'),
   'operation_id', json_extract(intent_json, '$.operation_id')
 )`;
-    SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL AND json_valid(intent_json)";
+    SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL";
     SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
-    SUSPECT_INTENT_EXPRESSION = `CASE WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
+    SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_valid(intent_json) = 0 THEN 1 WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
     SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
     SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
     SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
@@ -22688,18 +22792,19 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     } catch (error2) {
       throw entry.item.operationIdField === void 0 ? error2 : sanitizePrivateHandlerError(error2, privateInputValues, environment, entry);
     }
-    const normalizedResult = normalizeOutput(entry, rawResult);
     let previewSecret = { hasSecret: false, value: void 0 };
-    let resultToValidate = normalizedResult;
-    if (entry.item.plans === true && plain15(normalizedResult)) {
-      const extracted = extractPlanSecret(normalizedResult);
+    let resultToValidate = rawResult;
+    if (entry.item.plans === true && plain15(rawResult)) {
+      const extracted = extractPlanSecret(rawResult);
       resultToValidate = extracted.answer;
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings);
         collectSecretStrings(extracted.secret, secretStrings);
-        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) };
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
       }
     }
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult);
+    resultToValidate = normalizedResult;
     if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }

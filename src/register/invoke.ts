@@ -1410,21 +1410,24 @@ export async function execute(
     } catch (error) {
       throw entry.item.operationIdField === undefined ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry)
     }
-    // Materialise the full handler answer once, so getters/toJSON run once and privacy and validation inspect the
-    // same normalised JSON value, including reserved top-level usage until the later public-result strip.
-    const normalizedResult = normalizeOutput(entry, rawResult)
-    // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
+    // Take a planned answer's secret out before normalising or validation, so a non-enumerable secret or a custom
+    // toJSON() cannot hide it from the commit or expose it publicly; copy it before recordPlan.
     let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
-    let resultToValidate: unknown = normalizedResult
-    if (entry.item.plans === true && plain(normalizedResult)) {
-      const extracted = extractPlanSecret(normalizedResult)
+    let resultToValidate: unknown = rawResult
+    if (entry.item.plans === true && plain(rawResult)) {
+      const extracted = extractPlanSecret(rawResult)
       resultToValidate = extracted.answer
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings)
         collectSecretStrings(extracted.secret, secretStrings)
-        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) }
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) }
       }
     }
+    // Materialise the full handler answer once for validation. Direct responses normalise the raw answer before the
+    // privacy check so getters/toJSON run once and the privacy check and schema validation inspect the same value;
+    // planned answers normalise the already secret-stripped answer.
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult)
+    resultToValidate = normalizedResult
     if (entry.item.operationIdField !== undefined && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
     }

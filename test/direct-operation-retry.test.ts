@@ -3521,4 +3521,172 @@ describe("canonical suspect fallback and single normalised output privacy", () =
       }
     })
   })
+
+  test("non-finite, malformed, escaped, trailing and deep non-identity corruption still recovers identities without dispatch", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "optional", operationIdField: "operation_id", input: schema }
+      })
+      const hash = manifestHash(own)
+      const now = 1_800_000_000_000
+      const bindingOf = (operationId: string) => ({
+        authoritySource: "plugin-local" as const,
+        operationId,
+        package: "demo",
+        plugin: "demo",
+        manifest: hash,
+        previewMethod: "direct_write",
+        commitMethod: "direct_write",
+        capability: "demo.direct_write",
+        consumer: "build",
+        account: "work",
+        principal: null,
+        effects: ["irreversible"] as const,
+      })
+      const variants = [
+        "overflow-prefix",
+        "overflow-suffix",
+        "overflow-nested",
+        "malformed-number",
+        "trailing-text",
+        "missing-brace",
+        "escaped-structure",
+        "deep-nesting",
+      ] as const
+      const rows = variants.flatMap((variant, index) =>
+        [false, true].map((current) => ({
+          variant,
+          current,
+          key: `corrupt-${variant}-${current ? "current" : "legacy"}-key-${index}`,
+        })),
+      )
+      const storedOperation = (row: (typeof rows)[number]): string =>
+        row.current ? `direct-op:local:${digestValue({ domain: "plugin-local", key: row.key })}` : row.key
+      const oldJournal = openExecutionJournal({ path, now: () => now })
+      try {
+        for (const row of rows) {
+          const operation = storedOperation(row)
+          const begun = oldJournal.beginDirect({ ...bindingOf(operation), input: { operation_id: row.key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, seeded: row.variant }).ok, true)
+        }
+      } finally {
+        oldJournal.close()
+      }
+      const db = new DatabaseSync(path)
+      try {
+        for (const row of rows) {
+          const operation = storedOperation(row)
+          const stored = db.prepare("SELECT plan_id, intent_json FROM executions WHERE operation_id = ?").get(operation) as { readonly plan_id: string; readonly intent_json: string }
+          const escaped = JSON.stringify(operation).slice(1, -1)
+          const opToken = `"operation_id":"${escaped}"`
+          const atToken = `"at":${now}`
+          let intent: string
+          switch (row.variant) {
+            case "overflow-prefix":
+              intent = stored.intent_json.replace(atToken, `"at":1e999`)
+              break
+            case "overflow-suffix":
+              intent = stored.intent_json.replace(opToken, `${opToken},"extra":1e999`)
+              break
+            case "overflow-nested":
+              intent = stored.intent_json.replace(opToken, `"nested":{"inner":[1e999]},${opToken}`)
+              break
+            case "malformed-number":
+              intent = stored.intent_json.replace(atToken, `"at":01`)
+              break
+            case "trailing-text":
+              intent = `${stored.intent_json} trailing text`
+              break
+            case "missing-brace":
+              intent = stored.intent_json.slice(0, -1)
+              break
+            case "escaped-structure": {
+              const backslash = String.fromCharCode(92)
+              const escapedKey = `"operation_${backslash}u0069d"`
+              const escapedValue = `${backslash}u${operation.charCodeAt(0).toString(16).padStart(4, "0")}${escaped.slice(1)}`
+              intent = stored.intent_json.replace(opToken, `${escapedKey}:"${escapedValue}"`)
+              break
+            }
+            case "deep-nesting":
+              intent = stored.intent_json.replace('"effects":["irreversible"]', `"effects":[${"[".repeat(2500)}${"]".repeat(2500)}]`)
+              break
+          }
+          if (row.current) {
+            db.prepare("UPDATE executions SET operation_id = ?, intent_json = ? WHERE plan_id = ?").run(`damaged-${row.key}`, intent, stored.plan_id)
+          } else {
+            db.prepare("UPDATE executions SET operation_id = NULL, intent_json = ? WHERE plan_id = ?").run(intent, stored.plan_id)
+          }
+        }
+        // Simulate the previous revision's stale partial index, which missed invalid JSON and non-canonical overflow rows.
+        db.exec("DROP INDEX IF EXISTS executions_suspect_intent")
+        db.exec("CREATE INDEX executions_suspect_intent ON executions(CASE WHEN 0 THEN 1 END) WHERE intent_json IS NOT NULL AND json_valid(intent_json)")
+      } finally {
+        db.close()
+      }
+
+      const journal = openExecutionJournal({ path, now: () => now })
+      let dispatches = 0
+      const h = makeHarness({
+        hostExecution: null,
+        authenticateInvocation: null,
+        journal,
+        options: { accounts: { work: {}, personal: {} } },
+      })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: schema, output: OBJECT, run: async () => ((dispatches += 1), { ok: true, fresh: true }) }),
+        { execution: { journal } },
+      )
+      const call = (key: string, account: string) => h.tools.get("demo_direct_write")!.tool.execute({ account, operation_id: key, target: "button" }, context())
+      try {
+        for (const row of rows) {
+          await assert.rejects(
+            call(row.key, "personal"),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PERMISSION_DENIED/.test(error.message) &&
+              !error.message.includes(row.key) &&
+              !error.message.includes("seeded") &&
+              !error.message.includes("fresh"),
+          )
+          await assert.rejects(
+            call(row.key, "work"),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PLAN_USED/.test(error.message) &&
+              !error.message.includes(row.key) &&
+              !error.message.includes("seeded") &&
+              !error.message.includes("fresh"),
+          )
+        }
+        assert.equal(dispatches, 0, "corrupt non-identity fields never allowed redispatch or replay")
+        const checked = new DatabaseSync(path, { readOnly: true })
+        try {
+          const stored = checked.prepare("SELECT state, result_json FROM executions ORDER BY created_at").all() as { readonly state: string; readonly result_json: string | null }[]
+          assert.equal(stored.length, rows.length)
+          assert.equal(stored.every((entry) => entry.state === "succeeded"), true)
+          assert.equal(stored.filter((entry) => entry.result_json?.includes("fresh") ?? false).length, 0)
+        } finally {
+          checked.close()
+        }
+        assert.deepEqual((await call("fresh-independent-corrupt-key", "personal")).output, { ok: true, fresh: true })
+        assert.equal(dispatches, 1, "independent operations remain unaffected")
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
 })
