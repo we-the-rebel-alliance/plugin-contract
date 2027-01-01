@@ -303,7 +303,11 @@ function childPath(parent: string, key: string): string {
 }
 
 /** Validate ordinary JSON data by descriptors only: no serialization, getters, prototypes, symbols or exotic containers. */
-function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>(), strictPrototypeKeys = false): void {
+function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>(), strictPrototypeKeys = false, allowUndefined = false): void {
+  if (value === undefined) {
+    if (allowUndefined) return
+    invalid(`${where} must contain only JSON values`)
+  }
   if (value === null || typeof value === "string" || typeof value === "boolean") return
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`)
@@ -330,7 +334,7 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
       if (descriptor === undefined) invalid(`${where}[${index}] must not be a sparse array hole`)
       if (descriptor.get !== undefined || descriptor.set !== undefined) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`)
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys)
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined)
     }
     seen.delete(value)
     return
@@ -346,13 +350,14 @@ function validateJsonData(value: unknown, where: string, seen = new WeakSet<obje
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`)
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
-    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys)
+    if (descriptor.value === undefined && allowUndefined) continue
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys, allowUndefined)
   }
   seen.delete(value)
 }
 
 /** Clone validated ordinary JSON data from descriptors, never from getters or custom serializers. */
-function cloneValidated<T>(value: unknown): T {
+function cloneValidated<T>(value: unknown, allowUndefined = false): T {
   if (value === null || typeof value !== "object") return value as T
   if (Array.isArray(value)) {
     const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
@@ -360,24 +365,32 @@ function cloneValidated<T>(value: unknown): T {
     const array: unknown[] = new Array(length)
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
-      array[index] = cloneValidated(descriptor?.value)
+      const child = cloneValidated(descriptor?.value, allowUndefined)
+      array[index] = child === undefined && allowUndefined ? null : child
     }
     return array as T
   }
   const record: Record<string, unknown> = {}
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    Object.defineProperty(record, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true })
+    const child = cloneValidated(descriptor?.value, allowUndefined)
+    if (child === undefined && allowUndefined) continue
+    Object.defineProperty(record, key, { value: child, enumerable: true, configurable: true, writable: true })
   }
   return record as T
 }
 
 /** Clone ordinary JSON data, refusing values the fixture cannot carry before any serialization or getter runs. */
-function cloneJson<T>(value: T, what: string, strictPrototypeKeys = false): T {
-  validateJsonData(value, what, new WeakSet<object>(), strictPrototypeKeys)
-  const cloned = cloneValidated<T>(value)
-  validateJsonData(cloned, what, new WeakSet<object>(), strictPrototypeKeys)
+function cloneJson<T>(value: T, what: string, strictPrototypeKeys = false, allowUndefined = false): T {
+  validateJsonData(value, what, new WeakSet<object>(), strictPrototypeKeys, allowUndefined)
+  const cloned = cloneValidated<T>(value, allowUndefined)
+  validateJsonData(cloned, what, new WeakSet<object>(), strictPrototypeKeys, allowUndefined)
   return cloned
+}
+
+/** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
+export function cloneSyntheticJson<T>(value: T, what: string): T {
+  return cloneJson(value, what, false, true)
 }
 
 function checkOptions(value: unknown): Record<string, unknown> {
@@ -733,10 +746,18 @@ export function normalizeSyntheticEffect(
 ): SyntheticEffect {
   const where = context.where ?? "recordEffect"
   if (!plain(input)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where} needs { operation, target, account? }. Next step: call context.recordEffect with an exact operation, account and target.`)
-  const operation = input["operation"]
-  const target = input["target"]
-  const rawAccount = input["account"]
-  const detail = input["detail"]
+  const read = (key: string): unknown => {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key)
+    if (descriptor === undefined) return undefined
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.${key} must be a data property, not a getter or setter`)
+    }
+    return descriptor.value
+  }
+  const operation = read("operation")
+  const target = read("target")
+  const rawAccount = read("account")
+  const detail = read("detail")
   if (typeof operation !== "string" || operation.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.operation must be a non-empty string`)
   if (typeof target !== "string" || target.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.target must be a non-empty string`)
   if (detail !== undefined && !plain(detail)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.detail must be an object`)

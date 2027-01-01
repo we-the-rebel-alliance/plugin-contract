@@ -11,7 +11,7 @@ import { grantAliasFindings, hostRuntimeProblem, inspectHost } from "../src/inte
 import { createHost, createHostCore } from "../src/internal/host/index.ts"
 import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
 import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
-import { main } from "../src/kit.ts"
+import { createHost as createPublicHost, main } from "../src/kit.ts"
 import { buildLazyStubSource, type LazyPluginSpec } from "../src/lazy.ts"
 import { readInstalledManifest, type Manifest } from "../src/manifest.ts"
 
@@ -1997,6 +1997,127 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       assert.ok(evidence.entries.some((entry) => entry.probe.startsWith("cross:") && entry.status === "measured"))
     } finally {
       await askWithFixture.close()
+    }
+  })
+
+  test("public createHost roundtrip validates adapter results before IPC without running getters or serializers", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    let count = 0
+    let touched = 0
+    let mode: "data" | "getter" | "serializer" = "data"
+    let field: "output" | "state" | "exception" = "output"
+    let variant: "normal" | "omit" | "undefined-fields" | "omit-output" | "string-response" | "bad-status" = "normal"
+    const record = (): Record<string, unknown> => {
+      const project: Record<string, unknown> = { id: "P1", toJSON: false }
+      if (mode === "getter") {
+        Object.defineProperty(project, "description", {
+          enumerable: true,
+          get() {
+            touched += 1
+            return "temporary"
+          },
+        })
+      }
+      if (mode === "serializer") {
+        project["toJSON"] = () => {
+          touched += 1
+          return { id: "P1", toJSON: false }
+        }
+      }
+      return project
+    }
+    const answer = (ctx: SyntheticProviderContext): unknown => {
+      count += 1
+      const project = record()
+      if (field === "state") ctx.state["probe"] = project
+      if (field === "exception") {
+        if (mode === "data") project["marker"] = "after-throw"
+        ctx.state["probe"] = project
+        ctx.recordEffect({ operation: "probe.read", target: "P1" })
+        throw new Error("no reply")
+      }
+      return field === "output" ? project : { id: "P1", toJSON: false }
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { probe: { id: "P0", toJSON: false } },
+      fetch(_request, ctx) {
+        const project = answer(ctx)
+        if (variant === "string-response") return "not a response object" as never
+        if (variant === "bad-status") return { status: 999, body: { project } }
+        const body = { owner: { id: "mailto:work@example.test", label: "Work" }, project }
+        return variant === "omit" ? { body } : { status: 200, body }
+      },
+      mcp: {
+        tools: [{ name: "list_files", mutating: false }],
+        call(_call, ctx) {
+          if (variant === "omit-output") return undefined as never
+          if (variant === "undefined-fields") return { project: answer(ctx), note: undefined } as never
+          return { project: answer(ctx) }
+        },
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const status = await run.call("status", {}, { rules })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+      for (const currentPath of ["mcp", "fetch"] as const) {
+        for (const currentField of ["output", "state", "exception"] as const) {
+          field = currentField
+          for (const currentMode of ["data", "getter", "serializer"] as const) {
+            mode = currentMode
+            touched = 0
+            count = 0
+            const effectsBefore = run.synthetic?.effects.length ?? 0
+            const reply = currentPath === "mcp"
+              ? await run.invokeMcp!({ server: "fixture-work", tool: "list_files", arguments: {}, account: "work", rules })
+              : await run.call("probe", { account: "work" }, { rules })
+            const dataExpected = currentMode === "data" && currentField !== "exception"
+            const output = reply.ok ? reply.output : undefined
+            const dataIntact = !dataExpected || !reply.ok || currentPath === "fetch" || (output as { project?: { toJSON?: unknown } } | undefined)?.project?.toJSON === false
+            assert.equal(count, 1, `${currentPath}/${currentField}/${currentMode}: adapter invoked once`)
+            assert.equal(touched, 0, `${currentPath}/${currentField}/${currentMode}: no getter or serializer ran`)
+            assert.equal(reply.ok, dataExpected, `${currentPath}/${currentField}/${currentMode}: expected reply ok=${String(dataExpected)}, got ${JSON.stringify(reply)}`)
+            assert.equal(dataIntact, true, `${currentPath}/${currentField}/${currentMode}: non-callable toJSON data stays intact`)
+            if (currentField === "exception") {
+              assert.equal(run.synthetic?.effects.length, effectsBefore + 1, `${currentPath}/${currentField}/${currentMode}: recorded effect survives the error`)
+              if (currentMode === "data") {
+                assert.deepEqual(run.synthetic?.state["probe"], { id: "P1", marker: "after-throw", toJSON: false }, `${currentPath}/${currentField}/${currentMode}: mutated provider state survives the error`)
+              }
+            }
+          }
+        }
+      }
+
+      field = "output"
+      mode = "data"
+      touched = 0
+      variant = "omit"
+      const omittedStatus = await run.call("probe", { account: "work" }, { rules })
+      assert.equal(omittedStatus.ok, true, omittedStatus.ok ? "" : omittedStatus.message)
+      variant = "undefined-fields"
+      const omittedFields = await run.invokeMcp!({ server: "fixture-work", tool: "list_files", arguments: {}, account: "work", rules })
+      assert.equal(omittedFields.ok, true, omittedFields.ok ? "" : omittedFields.message)
+      assert.equal(omittedFields.ok && (omittedFields.output as { project?: { toJSON?: unknown } } | undefined)?.project?.toJSON, false, "undefined object fields omit safely without losing data")
+      variant = "omit-output"
+      const omittedOutput = await run.invokeMcp!({ server: "fixture-work", tool: "list_files", arguments: {}, account: "work", rules })
+      assert.equal(omittedOutput.ok, true, omittedOutput.ok ? "" : omittedOutput.message)
+      variant = "string-response"
+      const stringResponse = await run.call("probe", { account: "work" }, { rules })
+      assert.equal(stringResponse.ok, false, "a wrong fetch response still fails")
+      variant = "bad-status"
+      const badStatus = await run.call("probe", { account: "work" }, { rules })
+      assert.equal(badStatus.ok, false, "an invalid fetch status still fails")
+      assert.equal(touched, 0, "optional and wrong-answer probes never invoke getters or serializers")
+    } finally {
+      await run.close()
     }
   })
 

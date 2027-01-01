@@ -25116,7 +25116,11 @@ var SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 function childPath(parent, key) {
   return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`;
 }
-function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false) {
+function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false, allowUndefined = false) {
+  if (value === void 0) {
+    if (allowUndefined) return;
+    invalid(`${where} must contain only JSON values`);
+  }
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
@@ -25143,7 +25147,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
       if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys);
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined);
     }
     seen.delete(value);
     return;
@@ -25159,11 +25163,12 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
-    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
+    if (descriptor.value === void 0 && allowUndefined) continue;
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys, allowUndefined);
   }
   seen.delete(value);
 }
-function cloneValidated(value) {
+function cloneValidated(value, allowUndefined = false) {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
@@ -25171,21 +25176,24 @@ function cloneValidated(value) {
     const array2 = new Array(length);
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-      array2[index] = cloneValidated(descriptor?.value);
+      const child = cloneValidated(descriptor?.value, allowUndefined);
+      array2[index] = child === void 0 && allowUndefined ? null : child;
     }
     return array2;
   }
   const record3 = {};
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    Object.defineProperty(record3, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true });
+    const child = cloneValidated(descriptor?.value, allowUndefined);
+    if (child === void 0 && allowUndefined) continue;
+    Object.defineProperty(record3, key, { value: child, enumerable: true, configurable: true, writable: true });
   }
   return record3;
 }
-function cloneJson(value, what, strictPrototypeKeys = false) {
-  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
-  const cloned = cloneValidated(value);
-  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
+function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = false) {
+  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
+  const cloned = cloneValidated(value, allowUndefined);
+  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
   return cloned;
 }
 function checkNoRealCredentials(value, where) {
@@ -25251,10 +25259,18 @@ var SyntheticFetchError = class extends Error {
 function normalizeSyntheticEffect(input, context) {
   const where = context.where ?? "recordEffect";
   if (!plain2(input)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where} needs { operation, target, account? }. Next step: call context.recordEffect with an exact operation, account and target.`);
-  const operation = input["operation"];
-  const target = input["target"];
-  const rawAccount = input["account"];
-  const detail2 = input["detail"];
+  const read = (key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    if (descriptor === void 0) return void 0;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.${key} must be a data property, not a getter or setter`);
+    }
+    return descriptor.value;
+  };
+  const operation = read("operation");
+  const target = read("target");
+  const rawAccount = read("account");
+  const detail2 = read("detail");
   if (typeof operation !== "string" || operation.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.operation must be a non-empty string`);
   if (typeof target !== "string" || target.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.target must be a non-empty string`);
   if (detail2 !== void 0 && !plain2(detail2)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.detail must be an object`);

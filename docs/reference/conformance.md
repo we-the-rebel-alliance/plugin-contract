@@ -250,8 +250,11 @@ const report = await runConformance(pluginDir, {
   Worker snapshots expose frozen detached copies of options and status data.
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
-  child. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`,
-  `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
+  child. The parent bridge descriptor-validates and clones returned state, effects, response body and output to plain
+  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Adapter errors and
+  uncertainty still carry the mutated state and recorded effects as evidence; omitted response fields and output keep
+  their normal defaults, and wrong-answer failures stay failures. A mutation must declare `expectedEffects.<method>` or
+  `expectedEffects.mcp:<tool>` with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted
   side meaning absent. Direct paths compare ordered values exactly; identity paths require exactly one matching entity
   before/after and no unrelated collection changes, and state outside `path` must be restored. State snapshots are

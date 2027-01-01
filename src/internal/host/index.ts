@@ -28,6 +28,7 @@ import { canonicalJson, type Manifest } from "../../manifest.ts"
 import type { HostRegistration } from "../../register.ts"
 import { secretKinds } from "../secrets.ts"
 import {
+  cloneSyntheticJson,
   fixtureOptionsProblems,
   normalizeSyntheticEffect,
   serializeSyntheticFixture,
@@ -1042,6 +1043,7 @@ async function handleAdapterRequest(
   }
   const callContext = payload["context"] as SyntheticAdapterCallContext
   const state = callContext.state
+  const initialState = cloneSyntheticJson(state, "provider state") as Record<string, unknown>
   const effects: SyntheticEffect[] = []
   let uncertainFired = false
   const recordEffect = (input: SyntheticEffectInput): void => {
@@ -1065,12 +1067,38 @@ async function handleAdapterRequest(
     credentials: callContext.credentials,
     recordEffect,
   }
-  const finish = (extra: Partial<SyntheticAdapterOutcome>): SyntheticAdapterOutcome => ({
-    state: context.state,
-    effects,
-    ...(uncertainFired ? { uncertainFired: true } : {}),
-    ...extra,
-  })
+  const errorOutcome = (error: unknown): SyntheticAdapterOutcome => {
+    let outcomeState: Record<string, unknown>
+    try {
+      outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
+    } catch {
+      outcomeState = initialState
+    }
+    const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
+    return {
+      state: outcomeState,
+      effects: outcomeEffects,
+      ...(uncertainFired ? { uncertainFired: true } : {}),
+      error: serializeAdapterError(error),
+    }
+  }
+  const finish = (extra: Partial<SyntheticAdapterOutcome>): SyntheticAdapterOutcome => {
+    try {
+      const outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
+      const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
+      const response = extra.response === undefined ? undefined : cloneSyntheticJson(extra.response, "provider response")
+      const output = extra.output === undefined ? undefined : cloneSyntheticJson(extra.output, "provider output")
+      return {
+        state: outcomeState,
+        effects: outcomeEffects,
+        ...(uncertainFired ? { uncertainFired: true } : {}),
+        ...(response === undefined ? {} : { response }),
+        ...(output === undefined ? {} : { output }),
+      }
+    } catch (error) {
+      return errorOutcome(error)
+    }
+  }
   try {
     if (kind === "fetch") {
       const request = payload["request"] as SyntheticFetchRequest
@@ -1084,7 +1112,7 @@ async function handleAdapterRequest(
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`)
   } catch (error) {
-    return finish({ error: serializeAdapterError(error) })
+    return errorOutcome(error)
   }
 }
 

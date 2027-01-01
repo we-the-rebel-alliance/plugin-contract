@@ -256,6 +256,8 @@ export interface SyntheticAdapterBridge {
     ask(ask: SyntheticAsk): Promise<SyntheticAskDecision>;
     mcpCall(call: SyntheticMcpCall, context: SyntheticAdapterCallContext): Promise<SyntheticAdapterOutcome>;
 }
+/** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
+export declare function cloneSyntheticJson<T>(value: T, what: string): T;
 /** Create a trusted, typed synthetic provider fixture. The only way to make one conformance accepts. */
 export declare function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): SyntheticProviderFixture;
 /** True only for a fixture object created by {@link syntheticProviderFixture}; copies and plain objects are refused. */

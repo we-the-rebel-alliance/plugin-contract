@@ -2983,7 +2983,11 @@ var SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 function childPath(parent, key) {
   return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`;
 }
-function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false) {
+function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), strictPrototypeKeys = false, allowUndefined = false) {
+  if (value === void 0) {
+    if (allowUndefined) return;
+    invalid(`${where} must contain only JSON values`);
+  }
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
@@ -3010,7 +3014,7 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
       if (descriptor === void 0) invalid(`${where}[${index}] must not be a sparse array hole`);
       if (descriptor.get !== void 0 || descriptor.set !== void 0) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
       if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`);
-      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys);
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined);
     }
     seen.delete(value);
     return;
@@ -3026,11 +3030,12 @@ function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet(), st
     if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`);
     if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`);
     if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`);
-    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys);
+    if (descriptor.value === void 0 && allowUndefined) continue;
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys, allowUndefined);
   }
   seen.delete(value);
 }
-function cloneValidated(value) {
+function cloneValidated(value, allowUndefined = false) {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
@@ -3038,22 +3043,28 @@ function cloneValidated(value) {
     const array = new Array(length);
     for (let index = 0; index < length; index += 1) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-      array[index] = cloneValidated(descriptor?.value);
+      const child = cloneValidated(descriptor?.value, allowUndefined);
+      array[index] = child === void 0 && allowUndefined ? null : child;
     }
     return array;
   }
   const record = {};
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    Object.defineProperty(record, key, { value: cloneValidated(descriptor?.value), enumerable: true, configurable: true, writable: true });
+    const child = cloneValidated(descriptor?.value, allowUndefined);
+    if (child === void 0 && allowUndefined) continue;
+    Object.defineProperty(record, key, { value: child, enumerable: true, configurable: true, writable: true });
   }
   return record;
 }
-function cloneJson(value, what, strictPrototypeKeys = false) {
-  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
-  const cloned = cloneValidated(value);
-  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys);
+function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = false) {
+  validateJsonData(value, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
+  const cloned = cloneValidated(value, allowUndefined);
+  validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
   return cloned;
+}
+function cloneSyntheticJson(value, what) {
+  return cloneJson(value, what, false, true);
 }
 function checkOptions(value) {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options");
@@ -3370,10 +3381,18 @@ var SyntheticUncertainError = class extends Error {
 function normalizeSyntheticEffect(input, context) {
   const where = context.where ?? "recordEffect";
   if (!plain(input)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where} needs { operation, target, account? }. Next step: call context.recordEffect with an exact operation, account and target.`);
-  const operation = input["operation"];
-  const target = input["target"];
-  const rawAccount = input["account"];
-  const detail = input["detail"];
+  const read = (key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    if (descriptor === void 0) return void 0;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.${key} must be a data property, not a getter or setter`);
+    }
+    return descriptor.value;
+  };
+  const operation = read("operation");
+  const target = read("target");
+  const rawAccount = read("account");
+  const detail = read("detail");
   if (typeof operation !== "string" || operation.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.operation must be a non-empty string`);
   if (typeof target !== "string" || target.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.target must be a non-empty string`);
   if (detail !== void 0 && !plain(detail)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.detail must be an object`);
@@ -3645,6 +3664,7 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
   }
   const callContext = payload["context"];
   const state = callContext.state;
+  const initialState = cloneSyntheticJson(state, "provider state");
   const effects = [];
   let uncertainFired = false;
   const recordEffect = (input) => {
@@ -3668,12 +3688,38 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     credentials: callContext.credentials,
     recordEffect
   };
-  const finish = (extra) => ({
-    state: context.state,
-    effects,
-    ...uncertainFired ? { uncertainFired: true } : {},
-    ...extra
-  });
+  const errorOutcome = (error2) => {
+    let outcomeState;
+    try {
+      outcomeState = cloneSyntheticJson(context.state, "provider state");
+    } catch {
+      outcomeState = initialState;
+    }
+    const outcomeEffects = cloneSyntheticJson(effects, "provider effects");
+    return {
+      state: outcomeState,
+      effects: outcomeEffects,
+      ...uncertainFired ? { uncertainFired: true } : {},
+      error: serializeAdapterError(error2)
+    };
+  };
+  const finish = (extra) => {
+    try {
+      const outcomeState = cloneSyntheticJson(context.state, "provider state");
+      const outcomeEffects = cloneSyntheticJson(effects, "provider effects");
+      const response = extra.response === void 0 ? void 0 : cloneSyntheticJson(extra.response, "provider response");
+      const output = extra.output === void 0 ? void 0 : cloneSyntheticJson(extra.output, "provider output");
+      return {
+        state: outcomeState,
+        effects: outcomeEffects,
+        ...uncertainFired ? { uncertainFired: true } : {},
+        ...response === void 0 ? {} : { response },
+        ...output === void 0 ? {} : { output }
+      };
+    } catch (error2) {
+      return errorOutcome(error2);
+    }
+  };
   try {
     if (kind === "fetch") {
       const request = payload["request"];
@@ -3687,7 +3733,7 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`);
   } catch (error2) {
-    return finish({ error: serializeAdapterError(error2) });
+    return errorOutcome(error2);
   }
 }
 function plainPayload(value) {
