@@ -3365,6 +3365,64 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     }
   })
 
+  test("bare T1 probes keep required-region profiles unproven while genuine fixture and user profiles stay strict", { skip: skipHost, timeout: 120_000 }, async () => {
+    const directory = copyOf(providerDirectory)
+    const packageFile = join(directory, "package.json")
+    const pkg = JSON.parse(readFileSync(packageFile, "utf8")) as {
+      capabilities: { options: { properties: { accounts: { additionalProperties: { required?: string[] } } } } }
+    }
+    pkg.capabilities.options.properties.accounts.additionalProperties.required = ["region"]
+    writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+    const manifest = manifestOf(directory)
+    const inspection = await inspectHost(directory, manifest, "2.6.7", { accounts: ["work", "personal"] })
+    assert.ok(inspection.run, "bare T1 still starts the host without a fixture")
+    assert.equal(inspection.findings.some((finding) => finding.id === "T1.load" && finding.level === "error"), false, "fabricated empty bare profiles never cause T1.load")
+    assert.ok(inspection.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "warning"), "bare provider probing still records the unproven fixture warning")
+
+    const validFixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", profile: { region: "eu" } },
+        { alias: "personal", profile: { region: "us" } },
+      ],
+    })
+    const validRun = await createHost({ directory, version: "2.6.7", pluginId: "fixture", manifest, fixture: validFixture })
+    try {
+      assert.equal(validRun.failure, undefined, validRun.failure ?? "")
+      const status = await validRun.call("status", {}, { rules: [{ action: "*", resource: "*", effect: "allow" }] })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+    } finally {
+      await validRun.close()
+    }
+
+    const invalidFixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", profile: {} },
+        { alias: "personal", profile: { region: "us" } },
+      ],
+    })
+    const invalidRun = await createHost({ directory, version: "2.6.7", pluginId: "fixture", manifest, fixture: invalidFixture })
+    try {
+      assert.match(invalidRun.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities\.options/)
+    } finally {
+      await invalidRun.close()
+    }
+
+    const userOptionsRun = await createHost({
+      directory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest,
+      options: { access: "all", accounts: { work: {}, personal: { region: "us" } } },
+    })
+    try {
+      assert.match(userOptionsRun.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities\.options/)
+    } finally {
+      await userOptionsRun.close()
+    }
+  })
+
   test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const fixture = providerFixture({ mutatingListFiles: true })

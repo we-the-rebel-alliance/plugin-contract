@@ -19359,8 +19359,8 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const fixture = fixtureOption.problem !== void 0 ? void 0 : fixtureOption.fixture;
   const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
   const aliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
-  const profiles = fixture !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}])) : Object.fromEntries(aliases.map((alias) => [alias, {}]));
-  const pluginOptions = { ...spec?.options ?? {}, access: "all", ...aliases.length === 0 ? {} : { accounts: profiles } };
+  const profiles = fixture === void 0 ? void 0 : Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
+  const pluginOptions = { ...spec?.options ?? {}, access: "all", ...profiles === void 0 || aliases.length === 0 ? {} : { accounts: profiles } };
   const inputs = fixture !== void 0 ? spec?.inputs ?? {} : options.inputs ?? {};
   const dependency = providerDependency(manifest);
   const hasFixture = fixture !== void 0;

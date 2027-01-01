@@ -113,10 +113,10 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
   const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
   const aliases = fixture !== undefined ? (spec?.accounts ?? []).map((account) => account.alias) : (options.accounts ?? [])
   const profiles =
-    fixture !== undefined
-      ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
-      : Object.fromEntries(aliases.map((alias) => [alias, {}]))
-  const pluginOptions = { ...(spec?.options ?? {}), access: "all", ...(aliases.length === 0 ? {} : { accounts: profiles }) }
+    fixture === undefined
+      ? undefined
+      : Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
+  const pluginOptions = { ...(spec?.options ?? {}), access: "all", ...(profiles === undefined || aliases.length === 0 ? {} : { accounts: profiles }) }
   const inputs = fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (options.inputs ?? {})
   const dependency = providerDependency(manifest)
   const hasFixture = fixture !== undefined
