@@ -17721,6 +17721,42 @@ function parseIntentJsonText(text3) {
     return { ok: false };
   }
 }
+function fallbackOperationIds(text3) {
+  const ids = [];
+  let quote = text3.indexOf('"');
+  while (quote !== -1) {
+    const next = text3[quote + 1];
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text3, quote, quote + FALLBACK_KEY_SCAN_LIMIT);
+      if (keyEnd !== void 0) {
+        let key;
+        try {
+          key = JSON.parse(text3.slice(quote, keyEnd));
+        } catch {
+          key = void 0;
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text3, keyEnd);
+          if (text3[index] === ":") {
+            index = skipIntentWhitespace(text3, index + 1);
+            if (text3[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text3, index, index + FALLBACK_VALUE_SCAN_LIMIT);
+              if (valueEnd !== void 0) {
+                try {
+                  const held = JSON.parse(text3.slice(index, valueEnd));
+                  if (typeof held === "string") ids.push(held);
+                } catch {
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text3.indexOf('"', quote + 1);
+  }
+  return ids;
+}
 function skipIntentWhitespace(text3, index) {
   let held = index;
   while (held < text3.length && /\s/.test(text3[held])) held += 1;
@@ -17761,22 +17797,34 @@ function parseIntentStringAt(text3, start) {
   }
   return { ok: false };
 }
+function scanIntentStringEnd(text3, start, limit = text3.length) {
+  if (text3[start] !== '"') return void 0;
+  let index = start + 1;
+  const cap = Math.min(text3.length, limit);
+  while (index < cap) {
+    const char = text3[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    index += 1;
+  }
+  return void 0;
+}
 function skipIntentValue(text3, start) {
   let index = skipIntentWhitespace(text3, start);
   if (index >= text3.length) return index;
   const first = text3[index];
-  if (first === '"') {
-    const parsed = parseIntentStringAt(text3, index);
-    return parsed.ok ? parsed.end : text3.length;
-  }
+  if (first === '"') return scanIntentStringEnd(text3, index) ?? text3.length;
   if (first === "{" || first === "[") {
     let depth = 0;
     while (index < text3.length) {
       const char = text3[index];
       if (char === '"') {
-        const parsed = parseIntentStringAt(text3, index);
-        if (!parsed.ok) return text3.length;
-        index = parsed.end;
+        const stringEnd = scanIntentStringEnd(text3, index);
+        if (stringEnd === void 0) return text3.length;
+        index = stringEnd;
         continue;
       }
       if (char === "{" || char === "[") depth += 1;
@@ -17811,9 +17859,12 @@ function rootOperationIdsTolerant(text3) {
     index = skipIntentWhitespace(text3, index + 1);
     if (key.value === "operation_id" && text3[index] === '"') {
       const held = parseIntentStringAt(text3, index);
-      if (!held.ok) break;
-      ids.push(held.value);
-      index = held.end;
+      if (held.ok) {
+        ids.push(held.value);
+        index = held.end;
+      } else {
+        index = skipIntentValue(text3, index);
+      }
     } else {
       index = skipIntentValue(text3, index);
     }
@@ -18717,7 +18768,9 @@ function openExecutionJournal(options) {
             const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
             for (const row of suspectRows) {
               if (row.intent_json === null) continue;
-              if (rootOperationIdsTolerant(row.intent_json).some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
+              const recovered = rootOperationIdsTolerant(row.intent_json);
+              const matches2 = recovered.some((held) => expectedOperationIds.has(held)) || !recovered.some((held) => expectedOperationIds.has(held)) && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              if (matches2) candidateMap.set(row.plan_id, row);
             }
           }
         }
@@ -18919,7 +18972,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, DIRECT_INTENT_KEYS, DIRECT_INTENT_CANONICAL_SQL, SUSPECT_INTENT_WHERE, SUSPECT_INTENT_SCOPE, SUSPECT_INTENT_EXPRESSION, SUSPECT_INTENT_PREDICATE, SUSPECT_INTENT_INDEX_SQL, SUSPECT_INTENT_INDEX_CREATE, LOCK_RETRY_DELAYS_MS;
+var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, FALLBACK_KEY_SCAN_LIMIT, FALLBACK_VALUE_SCAN_LIMIT, DIRECT_INTENT_KEYS, DIRECT_INTENT_CANONICAL_SQL, SUSPECT_INTENT_WHERE, SUSPECT_INTENT_SCOPE, SUSPECT_INTENT_EXPRESSION, SUSPECT_INTENT_PREDICATE, SUSPECT_INTENT_INDEX_SQL, SUSPECT_INTENT_INDEX_CREATE, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -18999,6 +19052,8 @@ CREATE TABLE IF NOT EXISTS grant_uses (
   expires_at INTEGER NOT NULL
 );
 `;
+    FALLBACK_KEY_SCAN_LIMIT = 512;
+    FALLBACK_VALUE_SCAN_LIMIT = 4096;
     DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
     DIRECT_INTENT_CANONICAL_SQL = `json_object(
   'action', json_extract(intent_json, '$.action'),

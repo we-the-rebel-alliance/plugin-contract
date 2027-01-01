@@ -1319,6 +1319,44 @@ function parseIntentJsonText(text) {
     return { ok: false };
   }
 }
+var FALLBACK_KEY_SCAN_LIMIT = 512;
+var FALLBACK_VALUE_SCAN_LIMIT = 4096;
+function fallbackOperationIds(text) {
+  const ids = [];
+  let quote = text.indexOf('"');
+  while (quote !== -1) {
+    const next = text[quote + 1];
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text, quote, quote + FALLBACK_KEY_SCAN_LIMIT);
+      if (keyEnd !== void 0) {
+        let key;
+        try {
+          key = JSON.parse(text.slice(quote, keyEnd));
+        } catch {
+          key = void 0;
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text, keyEnd);
+          if (text[index] === ":") {
+            index = skipIntentWhitespace(text, index + 1);
+            if (text[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text, index, index + FALLBACK_VALUE_SCAN_LIMIT);
+              if (valueEnd !== void 0) {
+                try {
+                  const held = JSON.parse(text.slice(index, valueEnd));
+                  if (typeof held === "string") ids.push(held);
+                } catch {
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text.indexOf('"', quote + 1);
+  }
+  return ids;
+}
 var DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
 function skipIntentWhitespace(text, index) {
   let held = index;
@@ -1360,22 +1398,34 @@ function parseIntentStringAt(text, start) {
   }
   return { ok: false };
 }
+function scanIntentStringEnd(text, start, limit = text.length) {
+  if (text[start] !== '"') return void 0;
+  let index = start + 1;
+  const cap = Math.min(text.length, limit);
+  while (index < cap) {
+    const char = text[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    index += 1;
+  }
+  return void 0;
+}
 function skipIntentValue(text, start) {
   let index = skipIntentWhitespace(text, start);
   if (index >= text.length) return index;
   const first = text[index];
-  if (first === '"') {
-    const parsed = parseIntentStringAt(text, index);
-    return parsed.ok ? parsed.end : text.length;
-  }
+  if (first === '"') return scanIntentStringEnd(text, index) ?? text.length;
   if (first === "{" || first === "[") {
     let depth = 0;
     while (index < text.length) {
       const char = text[index];
       if (char === '"') {
-        const parsed = parseIntentStringAt(text, index);
-        if (!parsed.ok) return text.length;
-        index = parsed.end;
+        const stringEnd = scanIntentStringEnd(text, index);
+        if (stringEnd === void 0) return text.length;
+        index = stringEnd;
         continue;
       }
       if (char === "{" || char === "[") depth += 1;
@@ -1410,9 +1460,12 @@ function rootOperationIdsTolerant(text) {
     index = skipIntentWhitespace(text, index + 1);
     if (key.value === "operation_id" && text[index] === '"') {
       const held = parseIntentStringAt(text, index);
-      if (!held.ok) break;
-      ids.push(held.value);
-      index = held.end;
+      if (held.ok) {
+        ids.push(held.value);
+        index = held.end;
+      } else {
+        index = skipIntentValue(text, index);
+      }
     } else {
       index = skipIntentValue(text, index);
     }
@@ -2335,7 +2388,9 @@ function openExecutionJournal(options) {
             const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
             for (const row of suspectRows) {
               if (row.intent_json === null) continue;
-              if (rootOperationIdsTolerant(row.intent_json).some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row);
+              const recovered = rootOperationIdsTolerant(row.intent_json);
+              const matches = recovered.some((held) => expectedOperationIds.has(held)) || !recovered.some((held) => expectedOperationIds.has(held)) && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              if (matches) candidateMap.set(row.plan_id, row);
             }
           }
         }

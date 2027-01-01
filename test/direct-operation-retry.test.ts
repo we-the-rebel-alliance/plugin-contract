@@ -3561,6 +3561,18 @@ describe("canonical suspect fallback and single normalised output privacy", () =
         "missing-brace",
         "escaped-structure",
         "deep-nesting",
+        "broken-string",
+        "broken-unicode",
+        "control-string",
+        "control-nested",
+        "broken-nested",
+        "broken-key",
+        "lost-colon",
+        "extra-comma",
+        "broken-prefix",
+        "broken-root",
+        "escaped-after-damage",
+        "broken-prior-id",
       ] as const
       const rows = variants.flatMap((variant, index) =>
         [false, true].map((current) => ({
@@ -3592,6 +3604,8 @@ describe("canonical suspect fallback and single normalised output privacy", () =
           const escaped = JSON.stringify(operation).slice(1, -1)
           const opToken = `"operation_id":"${escaped}"`
           const atToken = `"at":${now}`
+          const backslash = String.fromCharCode(92)
+          const tail = stored.intent_json.slice(1)
           let intent: string
           switch (row.variant) {
             case "overflow-prefix":
@@ -3613,7 +3627,6 @@ describe("canonical suspect fallback and single normalised output privacy", () =
               intent = stored.intent_json.slice(0, -1)
               break
             case "escaped-structure": {
-              const backslash = String.fromCharCode(92)
               const escapedKey = `"operation_${backslash}u0069d"`
               const escapedValue = `${backslash}u${operation.charCodeAt(0).toString(16).padStart(4, "0")}${escaped.slice(1)}`
               intent = stored.intent_json.replace(opToken, `${escapedKey}:"${escapedValue}"`)
@@ -3621,6 +3634,42 @@ describe("canonical suspect fallback and single normalised output privacy", () =
             }
             case "deep-nesting":
               intent = stored.intent_json.replace('"effects":["irreversible"]', `"effects":[${"[".repeat(2500)}${"]".repeat(2500)}]`)
+              break
+            case "broken-string":
+              intent = `{"capability":"bad${backslash}q",${tail}`
+              break
+            case "broken-unicode":
+              intent = `{"capability":"bad${backslash}u3X40",${tail}`
+              break
+            case "control-string":
+              intent = `{"capability":"a${String.fromCharCode(1)}b",${tail}`
+              break
+            case "control-nested":
+              intent = `{"effects":[{"field":"a${String.fromCharCode(10)}b"}],${tail}`
+              break
+            case "broken-nested":
+              intent = `{"effects":[{"field":"bad${backslash}q"}],${tail}`
+              break
+            case "broken-key":
+              intent = `{"ba${backslash}qd":"here",${tail}`
+              break
+            case "lost-colon":
+              intent = `{"at" 100,${tail}`
+              break
+            case "extra-comma":
+              intent = `{,${tail}`
+              break
+            case "broken-prefix":
+              intent = `!${stored.intent_json}`
+              break
+            case "broken-root":
+              intent = tail
+              break
+            case "escaped-after-damage":
+              intent = `{"effects":["bad${backslash}q"],${tail.replace('"operation_id"', `"operati${backslash}u006fn_id"`)}`
+              break
+            case "broken-prior-id":
+              intent = `{"operation_id":"bad${backslash}q",${tail}`
               break
           }
           if (row.current) {

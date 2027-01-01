@@ -41,8 +41,10 @@ both old and current deterministic plan identities and by raw or opaque operatio
 triggering a safe fallback scan only for legacy or corrupt rows; its canonical SQL representation detects identifier
 mismatch and any noncanonical intent representation (duplicate or null-first keys, decoded alternate spellings, arbitrary
 whitespace, reordered or missing fields), and invalid intent rows join the suspect index so a tolerant root scanner can
-recover a surviving operation identity without accepting malformed non-identity numbers (such as `1e999`), invalid or
-deep non-identity data, trailing text or a missing final brace. Healthy rows stay out of the index and opening a journal
+recover a surviving operation identity without accepting malformed non-identity numbers (such as `1e999`), raw control
+or invalid escape strings, malformed keys/separators, prefix or root corruption, extra commas, invalid or deep
+non-identity data, trailing text or a missing final brace. A bounded quote-token fallback covers corrupt text whose root
+cannot be traversed; healthy rows and nested unrelated field names are never treated as suspect identity evidence. Healthy rows stay out of the index and opening a journal
 never copies a raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
 failed rows stay refused; changed input, method or scope conflicts refuse without exposing the old key. Durable plan,
 operation and intent identities must agree canonically with all redundant intent fields, explicit grant marker presence

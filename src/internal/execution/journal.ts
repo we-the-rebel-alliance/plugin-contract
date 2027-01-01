@@ -1156,6 +1156,52 @@ function parseIntentJsonText(text: string): ParsedIntentJson | { readonly ok: fa
   }
 }
 
+const FALLBACK_KEY_SCAN_LIMIT = 512
+const FALLBACK_VALUE_SCAN_LIMIT = 4096
+
+/**
+ * Conservative bounded fallback for corrupt intent text whose root structure cannot be traversed: find an intact
+ * decoded `operation_id` key followed by a colon and a valid JSON string value anywhere in the text. It only checks
+ * quote tokens starting like the key and caps token scanning, so it remains linear and never guesses a value.
+ */
+function fallbackOperationIds(text: string): string[] {
+  const ids: string[] = []
+  let quote = text.indexOf('"')
+  while (quote !== -1) {
+    const next = text[quote + 1]
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text, quote, quote + FALLBACK_KEY_SCAN_LIMIT)
+      if (keyEnd !== undefined) {
+        let key: unknown
+        try {
+          key = JSON.parse(text.slice(quote, keyEnd))
+        } catch {
+          key = undefined
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text, keyEnd)
+          if (text[index] === ":") {
+            index = skipIntentWhitespace(text, index + 1)
+            if (text[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text, index, index + FALLBACK_VALUE_SCAN_LIMIT)
+              if (valueEnd !== undefined) {
+                try {
+                  const held = JSON.parse(text.slice(index, valueEnd)) as unknown
+                  if (typeof held === "string") ids.push(held)
+                } catch {
+                  // An unreadable string value cannot identify the operation safely.
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text.indexOf('"', quote + 1)
+  }
+  return ids
+}
+
 const DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"] as const
 
 function skipIntentWhitespace(text: string, index: number): number {
@@ -1200,23 +1246,37 @@ function parseIntentStringAt(text: string, start: number): { readonly ok: true; 
   return { ok: false }
 }
 
-/** Skip one JSON value tolerantly, without recursion or finite-number limits; used only to find surviving root identities. */
+/** Find a quote-delimited token end leniently, allowing raw controls and unknown escapes; undefined when unclosed or past `limit`. */
+function scanIntentStringEnd(text: string, start: number, limit = text.length): number | undefined {
+  if (text[start] !== '"') return undefined
+  let index = start + 1
+  const cap = Math.min(text.length, limit)
+  while (index < cap) {
+    const char = text[index]!
+    if (char === '"') return index + 1
+    if (char === "\\") {
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return undefined
+}
+
+/** Skip one JSON value tolerantly, without recursion, finite-number limits or valid-string requirements; used only to find surviving identities. */
 function skipIntentValue(text: string, start: number): number {
   let index = skipIntentWhitespace(text, start)
   if (index >= text.length) return index
   const first = text[index]!
-  if (first === '"') {
-    const parsed = parseIntentStringAt(text, index)
-    return parsed.ok ? parsed.end : text.length
-  }
+  if (first === '"') return scanIntentStringEnd(text, index) ?? text.length
   if (first === "{" || first === "[") {
     let depth = 0
     while (index < text.length) {
       const char = text[index]!
       if (char === '"') {
-        const parsed = parseIntentStringAt(text, index)
-        if (!parsed.ok) return text.length
-        index = parsed.end
+        const stringEnd = scanIntentStringEnd(text, index)
+        if (stringEnd === undefined) return text.length
+        index = stringEnd
         continue
       }
       if (char === "{" || char === "[") depth += 1
@@ -1257,9 +1317,12 @@ function rootOperationIdsTolerant(text: string): string[] {
     index = skipIntentWhitespace(text, index + 1)
     if (key.value === "operation_id" && text[index] === '"') {
       const held = parseIntentStringAt(text, index)
-      if (!held.ok) break
-      ids.push(held.value)
-      index = held.end
+      if (held.ok) {
+        ids.push(held.value)
+        index = held.end
+      } else {
+        index = skipIntentValue(text, index)
+      }
     } else {
       index = skipIntentValue(text, index)
     }
@@ -2236,7 +2299,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all() as unknown as Row[]
             for (const row of suspectRows) {
               if (row.intent_json === null) continue
-              if (rootOperationIdsTolerant(row.intent_json).some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row)
+              const recovered = rootOperationIdsTolerant(row.intent_json)
+              const matches =
+                recovered.some((held) => expectedOperationIds.has(held)) ||
+                (!recovered.some((held) => expectedOperationIds.has(held)) && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
+              if (matches) candidateMap.set(row.plan_id, row)
             }
           }
         }
