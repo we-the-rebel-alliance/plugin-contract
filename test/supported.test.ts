@@ -1,6 +1,6 @@
 /**
  * `SUPPORTED.md` is the programme's claim at this contract version, and each row is the `plugin-kit supported` row for a
- * plugin's package at its listed tag. The table's shape, all 43 plugins (released v2 rows plus pending clean-tag rows)
+ * plugin's package at its listed tag. The table's shape, all 44 plugins (released v2 rows plus pending clean-tag rows)
  * and the MCP marks are pinned here, so a stale cell or a wrong status fails the suite instead of going out as a
  * claim.
  */
@@ -23,6 +23,7 @@ const ROWS: Record<string, string[]> = {
   artifacts: ["artifacts","`artifacts-plugin`","v0.0.11","integration (profile per alias)","artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table), artifacts.change-requests (snapshot: table), artifacts.quota (snapshot: table), artifacts.documents (events: doc)","write, send, share, delete, export","bus","15 min","core","supported"],
   ashby: ["ashby","`ashby-plugin`","v0.0.13","mcp (profile per alias)","ashby.interviews (events: meeting), ashby.tasks (snapshot: list), ashby.pipeline (snapshot: table), ashby.candidates (snapshot: table), ashby.jobs (snapshot: table), ashby.feedback-forms (snapshot: list)","write, send, admin","bus","2 min","A","supported"],
   baku: ["baku","`baku-plugin`","v0.0.12","none","none","write, delete, export, admin","none","none","C","supported"],
+  bleed: ["bleed","`bleed-plugin`","v0.0.2","none","none","write","none","none","none","supported"],
   bloodshot: ["bloodshot","`bloodshot-plugin`","v0.0.2","none","none","write","none","none","none","supported"],
   bloodsound: ["bloodsound","`bloodsound-plugin`","v0.0.1","none","none","write","none","none","none","supported"],
   bigquery: ["bigquery","`bigquery-plugin`","v0.0.10","integration (profile per alias)","bigquery.jobs (events: x-bigquery/job), bigquery.datasets (snapshot: list), bigquery.tables (snapshot: list), bigquery.routines (snapshot: list), bigquery.saved (snapshot: table), bigquery.query (snapshot: table)","write, share, delete, export, admin","bus","5 min","B","supported"],
@@ -88,7 +89,7 @@ function pendingRows(text: string): string[][] {
   return tableRows(text, PENDING_HEADING, MCP_HEADING)
 }
 
-const MCP_PLUGINS = ["affinity", "artifacts", "ashby", "baku", "bigquery", "bloodshot", "bloodsound", "boxd", "browse", "catalog", "charts", "colab", "computer", "databricks", "decisions", "docusign", "elevenlabs", "engineering", "github", "granola", "gws", "inference", "jira", "linear", "memory", "messaging", "metaview", "model", "notion", "nova", "openrouter", "pdf", "plaud", "psychoengine", "slack", "specter", "speech", "tavily", "telegram", "telemetry", "utilities", "wisprflow", "x"]
+const MCP_PLUGINS = ["affinity", "artifacts", "ashby", "baku", "bigquery", "bleed", "bloodshot", "bloodsound", "boxd", "browse", "catalog", "charts", "colab", "computer", "databricks", "decisions", "docusign", "elevenlabs", "engineering", "github", "granola", "gws", "inference", "jira", "linear", "memory", "messaging", "metaview", "model", "notion", "nova", "openrouter", "pdf", "plaud", "psychoengine", "slack", "specter", "speech", "tavily", "telegram", "telemetry", "utilities", "wisprflow", "x"]
 const BUILT_ON = ["affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "jira", "linear", "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x"]
 const NO_SERVER = ["artifacts", "bigquery", "bloodshot", "bloodsound", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "gws", "inference", "memory", "messaging", "model", "nova", "psychoengine", "speech", "telegram", "telemetry", "utilities"]
 
@@ -104,12 +105,12 @@ describe("the SUPPORTED.md matrix", () => {
     }
   })
 
-  test("lists each plugin once across released and pending tables, covering all 43 plugins", () => {
+  test("lists each plugin once across released and pending tables, covering all 44 plugins", () => {
     const released = pluginRows(matrix).map((cells) => cells[0] ?? "")
     const pending = pendingRows(matrix).map((cells) => cells[0] ?? "")
     const all = [...released, ...pending]
     assert.deepEqual([...new Set(all)], all)
-    assert.equal(all.length, 43)
+    assert.equal(all.length, 44)
     assert.deepEqual([...all].sort(), MCP_PLUGINS)
   })
 
@@ -137,10 +138,11 @@ describe("the MCP server marks", () => {
     for (const cells of rows) assert.equal(cells.length, 4, `the ${cells[0]} mark has ${cells.length} cells`)
   })
 
-  test("local servers distinguish the Baku MCP transport from direct Darkline commands", () => {
+  test("local servers distinguish Baku and Bleed MCP transports from direct Darkline commands", () => {
     const accounts = new Map(pluginRows(matrix).map((cells) => [cells[0], cells[3]]))
     for (const [name, command, mark] of [
       ["baku", "ba mcp", "built on it"],
+      ["bleed", "bleed mcp", "built on it"],
       ["pdf", "darkline mcp", "uses the CLI directly"],
     ] as const) {
       const cells = byPlugin.get(name)
