@@ -1831,7 +1831,6 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       const retryableGrantless = grantless && binding.operationId !== null
       const operationId = grantless ? (retryableGrantless ? binding.operationId : null) : binding.operationId
       const planId = grantless && !retryableGrantless ? `direct:${randomUUID()}` : directPlanIdOf(binding)
-      const existingOfOperation = (heldOperationId: string): Row | undefined => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId) as unknown as Row | undefined
       return transaction(() => {
         const at = now()
         if (grantless && !retryableGrantless) {
@@ -1888,20 +1887,50 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id.",
           )
         }
-        const existingOpaque = existingOfOperation(operationId as string)
-        const priorLocal =
-          existingOpaque === undefined && grant === undefined && binding.authoritySource === "plugin-local" && priorOperationId !== undefined
-            ? (db
-                .prepare("SELECT * FROM executions WHERE operation_id = ? AND authority_source = 'plugin-local' AND grant_jti IS NULL AND plan_id LIKE 'direct:%'")
-                .get(priorOperationId) as unknown as Row | undefined)
-            : undefined
-        const existing = existingOpaque ?? priorLocal
+        const legacyPlanId = priorOperationId === undefined ? undefined : directPlanIdOf({ ...binding, operationId: priorOperationId })
+        const candidateClauses = ["plan_id = ?", "operation_id = ?"]
+        const candidateParams: string[] = [planId, operationId as string]
+        if (legacyPlanId !== undefined) {
+          candidateClauses.push("plan_id = ?")
+          candidateParams.push(legacyPlanId)
+        }
+        if (priorOperationId !== undefined) {
+          candidateClauses.push("operation_id = ?")
+          candidateParams.push(priorOperationId)
+        }
+        const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams) as unknown as Row[]
+        if (candidates.length > 1) {
+          return refuse(
+            "PLAN_USED",
+            "earlier direct records for this operation are ambiguous and cannot be matched safely; nothing ran again",
+            "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+          )
+        }
+        const existing = candidates[0]
         if (existing !== undefined) {
           const claimContext = contextOfNormalized(binding)
-          const legacyPriorLocal = existingOpaque === undefined && priorLocal !== undefined
-          const expectedPlanId = legacyPriorLocal ? directPlanIdOf({ ...binding, operationId: priorOperationId ?? null }) : planId
-          if (existing.plan_id !== expectedPlanId || !sameIdentity(existing, claimContext)) {
+          if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
+          }
+          const currentEvidence = existing.plan_id === planId && existing.operation_id === operationId
+          const legacyEvidence =
+            priorOperationId !== undefined &&
+            legacyPlanId !== undefined &&
+            existing.plan_id === legacyPlanId &&
+            existing.operation_id === priorOperationId
+          if (!currentEvidence && !legacyEvidence) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+            )
+          }
+          if (legacyEvidence && (existing.authority_source !== "plugin-local" || existing.grant_jti !== null || grant !== undefined)) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+            )
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
             return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.")

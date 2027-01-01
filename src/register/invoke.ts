@@ -264,7 +264,7 @@ function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unk
     return new RegisterError(
       refusal(
         own.code,
-        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeWhat ? `${entry.name} failed with an error containing a private input value` : own.what,
         unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
         {
           ...(unsafeAccount || own.account === undefined ? {} : { account: own.account }),
@@ -276,15 +276,15 @@ function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unk
     )
   }
   if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
   }
   if (error instanceof Error) {
     return containsWriteOnlyValue(error.message, privateValues)
-      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
       : error
   }
   if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
   }
   return error
 }
@@ -1209,6 +1209,23 @@ export async function execute(
     )
   }
 
+  const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
+  if (entry.item.operationIdField !== undefined && prepared.executionBinding?.authoritySource === "plugin-local") {
+    const localKey = prepared.input[entry.item.operationIdField]
+    if (typeof localKey === "string" && localKey !== "" && !privateInputValues.includes(localKey)) privateInputValues.push(localKey)
+  }
+  const replayPrivateRefusal = (binding: ExecutionBinding | undefined, result: unknown): void => {
+    if (entry.item.operationIdField === undefined || binding?.authoritySource !== "plugin-local" || privateInputValues.length === 0) return
+    if (privateEchoInOutput(result, entry.output, privateInputValues)) {
+      throw new RegisterError(
+        refusal(
+          "PLAN_USED",
+          `the stored result for ${environment.name}.${entry.name} contains a private input value; nothing was replayed`,
+          RECONCILIATION_NEXT,
+        ),
+      )
+    }
+  }
   let claim: ExecutionClaim | undefined
   let statusHandle: string | undefined = prepared.planId
   const publicResult = (candidate: unknown): unknown => (entry.item.plans === true ? candidate : stripReportedUsage(candidate))
@@ -1234,7 +1251,9 @@ export async function execute(
     })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)))
+      replayPrivateRefusal(binding, replayed)
+      return { value: replayed, replayed: true, statusHandle: begun.planId }
     }
     claim = begun.claim
     statusHandle = begun.claim.planId
@@ -1256,7 +1275,9 @@ export async function execute(
     const begun = environment.execution.beginDirect(directRecord)
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)))
+      replayPrivateRefusal(binding, replayed)
+      return { value: replayed, replayed: true, statusHandle: begun.planId }
     }
     claim = begun.claim
     statusHandle = begun.claim.planId
@@ -1358,7 +1379,6 @@ export async function execute(
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
     }
-    const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
     let rawResult: unknown
     try {
@@ -1402,7 +1422,7 @@ export async function execute(
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
     }
     if (entry.item.operationIdField !== undefined && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
-      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
     // The commit method and the trust of a preview are the contract's own words, never a secret.

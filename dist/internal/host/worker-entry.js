@@ -18363,7 +18363,6 @@ function openExecutionJournal(options) {
       const retryableGrantless = grantless && binding.operationId !== null;
       const operationId = grantless ? retryableGrantless ? binding.operationId : null : binding.operationId;
       const planId = grantless && !retryableGrantless ? `direct:${randomUUID3()}` : directPlanIdOf(binding);
-      const existingOfOperation = (heldOperationId) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId);
       return transaction(() => {
         const at = now();
         if (grantless && !retryableGrantless) {
@@ -18418,15 +18417,46 @@ function openExecutionJournal(options) {
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
           );
         }
-        const existingOpaque = existingOfOperation(operationId);
-        const priorLocal = existingOpaque === void 0 && grant === void 0 && binding.authoritySource === "plugin-local" && priorOperationId !== void 0 ? db.prepare("SELECT * FROM executions WHERE operation_id = ? AND authority_source = 'plugin-local' AND grant_jti IS NULL AND plan_id LIKE 'direct:%'").get(priorOperationId) : void 0;
-        const existing = existingOpaque ?? priorLocal;
+        const legacyPlanId = priorOperationId === void 0 ? void 0 : directPlanIdOf({ ...binding, operationId: priorOperationId });
+        const candidateClauses = ["plan_id = ?", "operation_id = ?"];
+        const candidateParams = [planId, operationId];
+        if (legacyPlanId !== void 0) {
+          candidateClauses.push("plan_id = ?");
+          candidateParams.push(legacyPlanId);
+        }
+        if (priorOperationId !== void 0) {
+          candidateClauses.push("operation_id = ?");
+          candidateParams.push(priorOperationId);
+        }
+        const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams);
+        if (candidates.length > 1) {
+          return refuse(
+            "PLAN_USED",
+            "earlier direct records for this operation are ambiguous and cannot be matched safely; nothing ran again",
+            "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+          );
+        }
+        const existing = candidates[0];
         if (existing !== void 0) {
           const claimContext = contextOfNormalized(binding);
-          const legacyPriorLocal = existingOpaque === void 0 && priorLocal !== void 0;
-          const expectedPlanId = legacyPriorLocal ? directPlanIdOf({ ...binding, operationId: priorOperationId ?? null }) : planId;
-          if (existing.plan_id !== expectedPlanId || !sameIdentity(existing, claimContext)) {
+          if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          const currentEvidence = existing.plan_id === planId && existing.operation_id === operationId;
+          const legacyEvidence = priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
+          if (!currentEvidence && !legacyEvidence) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
+          }
+          if (legacyEvidence && (existing.authority_source !== "plugin-local" || existing.grant_jti !== null || grant !== void 0)) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
             return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
@@ -21529,7 +21559,7 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
     return new RegisterError(
       refusal(
         own2.code,
-        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own2.what,
+        unsafeWhat ? `${entry.name} failed with an error containing a private input value` : own2.what,
         unsafeNext ? SAFE_PRIVATE_NEXT : own2.next,
         {
           ...unsafeAccount || own2.account === void 0 ? {} : { account: own2.account },
@@ -21541,13 +21571,13 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
     );
   }
   if (typeof error2 === "string" && containsWriteOnlyValue(error2, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   if (error2 instanceof Error) {
-    return containsWriteOnlyValue(error2.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT)) : error2;
+    return containsWriteOnlyValue(error2.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT)) : error2;
   }
   if (typeof error2 === "object" && error2 !== null && containsWriteOnlyValue(error2, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   return error2;
 }
@@ -22259,6 +22289,23 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
     );
   }
+  const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+  if (entry.item.operationIdField !== void 0 && prepared.executionBinding?.authoritySource === "plugin-local") {
+    const localKey = prepared.input[entry.item.operationIdField];
+    if (typeof localKey === "string" && localKey !== "" && !privateInputValues.includes(localKey)) privateInputValues.push(localKey);
+  }
+  const replayPrivateRefusal = (binding, result) => {
+    if (entry.item.operationIdField === void 0 || binding?.authoritySource !== "plugin-local" || privateInputValues.length === 0) return;
+    if (privateEchoInOutput(result, entry.output, privateInputValues)) {
+      throw new RegisterError(
+        refusal(
+          "PLAN_USED",
+          `the stored result for ${environment.name}.${entry.name} contains a private input value; nothing was replayed`,
+          RECONCILIATION_NEXT
+        )
+      );
+    }
+  };
   let claim2;
   let statusHandle = prepared.planId;
   const publicResult = (candidate) => entry.item.plans === true ? candidate : stripReportedUsage(candidate);
@@ -22284,7 +22331,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim2 = begun.claim;
     statusHandle = begun.claim.planId;
@@ -22306,7 +22355,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const begun = environment.execution.beginDirect(directRecord);
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim2 = begun.claim;
     statusHandle = begun.claim.planId;
@@ -22404,7 +22455,6 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
     let rawResult;
     try {
       rawResult = await runWithMethodAllowance(
@@ -22446,7 +22496,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
     if (entry.item.operationIdField !== void 0 && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
-      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
     const value = entry.item.plans === true && plain15(rawPublic) && plain15(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
