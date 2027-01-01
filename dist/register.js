@@ -3,6 +3,7 @@ import {
   DECLINED_NEXT_STEP,
   FRICTION_NUDGE_CODES,
   PLAN_MAX_BYTES,
+  PRIOR_DIRECT_OPERATION_ID,
   RegisterError,
   attachInputProblem,
   authorizeHostExecution,
@@ -27,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-73H2HZD6.js";
+} from "./chunks/chunk-4FSIU7W3.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1698,11 +1699,16 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
   }
-  if (binding.authoritySource === "plugin-local") return value;
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value
+    };
+  }
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` };
 }
 async function directBindingContextFor(environment, entry, prepared, authorization) {
   const source = entry.handler.bindingContext ?? environment.bindingContext;
@@ -1835,15 +1841,19 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const operationId = directOperationIdFor(environment, entry, prepared, binding);
+    const identity = directOperationIdFor(environment, entry, prepared, binding);
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...bindingContext === void 0 ? {} : { bindingContext }
-    });
+    };
+    if (identity?.priorOperationId !== void 0) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true });
+    }
+    const begun = environment.execution.beginDirect(directRecord);
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };

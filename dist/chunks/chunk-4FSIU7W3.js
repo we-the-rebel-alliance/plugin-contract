@@ -606,6 +606,7 @@ function privateEchoInOutput(value, schema, privateValues) {
 }
 
 // src/internal/execution/journal.ts
+var PRIOR_DIRECT_OPERATION_ID = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id");
 var PLAN_TTL_MS = 15 * 6e4;
 var PLAN_ID_BYTES = 16;
 var PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
@@ -1945,6 +1946,8 @@ function openExecutionJournal(options) {
       if (!input.ok) return input;
       const context = bindingContextDigestOf(record.bindingContext);
       if (!context.ok) return context;
+      const priorCandidate = record[PRIOR_DIRECT_OPERATION_ID];
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : void 0;
       const grant = record.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -2014,10 +2017,14 @@ function openExecutionJournal(options) {
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
           );
         }
-        const existing = existingOfOperation(operationId);
+        const existingOpaque = existingOfOperation(operationId);
+        const priorLocal = existingOpaque === void 0 && grant === void 0 && binding.authoritySource === "plugin-local" && priorOperationId !== void 0 ? db.prepare("SELECT * FROM executions WHERE operation_id = ? AND authority_source = 'plugin-local' AND grant_jti IS NULL AND plan_id LIKE 'direct:%'").get(priorOperationId) : void 0;
+        const existing = existingOpaque ?? priorLocal;
         if (existing !== void 0) {
           const claimContext = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          const legacyPriorLocal = existingOpaque === void 0 && priorLocal !== void 0;
+          const expectedPlanId = legacyPriorLocal ? directPlanIdOf({ ...binding, operationId: priorOperationId ?? null }) : planId;
+          if (existing.plan_id !== expectedPlanId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
@@ -3063,6 +3070,7 @@ export {
   measureHostExecution,
   writeOnlyInputValues,
   privateEchoInOutput,
+  PRIOR_DIRECT_OPERATION_ID,
   PLAN_TTL_MS,
   PLAN_ID_BYTES,
   PLAN_MAX_BYTES,

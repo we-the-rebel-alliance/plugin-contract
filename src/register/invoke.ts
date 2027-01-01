@@ -25,6 +25,7 @@ import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
 import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
+import { PRIOR_DIRECT_OPERATION_ID } from "../internal/execution/journal.ts"
 import { bindingContextProblem } from "../internal/plain-json.ts"
 import { operationIdFieldBounds } from "../internal/operation-id.ts"
 import { privateEchoInOutput, writeOnlyInputValues } from "../internal/execution/write-only.ts"
@@ -1056,8 +1057,14 @@ export interface ExecuteResult {
   readonly statusHandle?: string | undefined
 }
 
+interface DirectOperationIdentity {
+  readonly operationId: string
+  /** Prior raw plugin-local key only for in-memory migration lookup; never persisted. */
+  readonly priorOperationId?: string | undefined
+}
+
 /** Resolve a direct write's opt-in operation id from its declared input field, bound to trusted authority. */
-function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): string | undefined {
+function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): DirectOperationIdentity | undefined {
   const field = entry.item.operationIdField
   if (field === undefined || !Object.hasOwn(prepared.input, field)) return undefined
   const value = prepared.input[field]
@@ -1068,11 +1075,16 @@ function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, 
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`))
   }
-  if (binding.authoritySource === "plugin-local") return value
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value,
+    }
+  }
   if (binding.operationId === undefined) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` }
 }
 
 /** Resolve the plugin's canonical JSON binding context for a direct write, if it declares one. */
@@ -1229,15 +1241,19 @@ export async function execute(
   } else if (entry.item.commits === undefined && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
-    const operationId = directOperationIdFor(environment, entry, prepared, binding)
+    const identity = directOperationIdFor(environment, entry, prepared, binding)
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...(bindingContext === undefined ? {} : { bindingContext }),
-    })
+    }
+    if (identity?.priorOperationId !== undefined) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true })
+    }
+    const begun = environment.execution.beginDirect(directRecord)
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }

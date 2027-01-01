@@ -18347,6 +18347,8 @@ function openExecutionJournal(options) {
       if (!input.ok) return input;
       const context = bindingContextDigestOf(record3.bindingContext);
       if (!context.ok) return context;
+      const priorCandidate = record3[PRIOR_DIRECT_OPERATION_ID];
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : void 0;
       const grant = record3.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -18416,10 +18418,14 @@ function openExecutionJournal(options) {
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
           );
         }
-        const existing = existingOfOperation(operationId);
+        const existingOpaque = existingOfOperation(operationId);
+        const priorLocal = existingOpaque === void 0 && grant === void 0 && binding.authoritySource === "plugin-local" && priorOperationId !== void 0 ? db.prepare("SELECT * FROM executions WHERE operation_id = ? AND authority_source = 'plugin-local' AND grant_jti IS NULL AND plan_id LIKE 'direct:%'").get(priorOperationId) : void 0;
+        const existing = existingOpaque ?? priorLocal;
         if (existing !== void 0) {
           const claimContext = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          const legacyPriorLocal = existingOpaque === void 0 && priorLocal !== void 0;
+          const expectedPlanId = legacyPriorLocal ? directPlanIdOf({ ...binding, operationId: priorOperationId ?? null }) : planId;
+          if (existing.plan_id !== expectedPlanId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
@@ -18589,7 +18595,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
+var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -18600,6 +18606,7 @@ var init_journal = __esm({
     init_cost2();
     init_measurement();
     init_write_only();
+    PRIOR_DIRECT_OPERATION_ID = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id");
     PLAN_TTL_MS = 15 * 6e4;
     PLAN_ID_BYTES = 16;
     PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
@@ -22142,11 +22149,16 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
   }
-  if (binding.authoritySource === "plugin-local") return value;
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value
+    };
+  }
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` };
 }
 async function directBindingContextFor(environment, entry, prepared, authorization) {
   const source2 = entry.handler.bindingContext ?? environment.bindingContext;
@@ -22279,15 +22291,19 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const operationId = directOperationIdFor(environment, entry, prepared, binding);
+    const identity = directOperationIdFor(environment, entry, prepared, binding);
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...bindingContext === void 0 ? {} : { bindingContext }
-    });
+    };
+    if (identity?.priorOperationId !== void 0) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true });
+    }
+    const begun = environment.execution.beginDirect(directRecord);
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
@@ -22549,6 +22565,7 @@ var init_invoke = __esm({
     init_cost2();
     init_measurement();
     init_failure();
+    init_journal();
     init_plain_json();
     init_operation_id();
     init_write_only();

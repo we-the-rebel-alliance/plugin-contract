@@ -23,6 +23,9 @@ import { parseHostCostCeiling, parseSpendCostBound, type UnknownCost, type UsdMi
 import { validateHostMeasurement, type HostMeasurementRequest } from "./measurement.ts"
 import { redactWriteOnly } from "./write-only.ts"
 
+/** Internal in-memory hint for a plugin-local caller operation id recorded before opaque identity derivation. Never persisted. */
+export const PRIOR_DIRECT_OPERATION_ID = Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id")
+
 /** The plan limit: fifteen minutes, the longest an unanswered preview stays committable. */
 export const PLAN_TTL_MS = 15 * 60_000
 
@@ -1812,6 +1815,8 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (!input.ok) return input
       const context = bindingContextDigestOf(record.bindingContext)
       if (!context.ok) return context
+      const priorCandidate = (record as unknown as Record<symbol, unknown>)[PRIOR_DIRECT_OPERATION_ID]
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : undefined
       const grant = record.grant
       const grantless = grant === undefined
       if (grantless && binding.authoritySource === null) {
@@ -1883,10 +1888,19 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id.",
           )
         }
-        const existing = existingOfOperation(operationId as string)
+        const existingOpaque = existingOfOperation(operationId as string)
+        const priorLocal =
+          existingOpaque === undefined && grant === undefined && binding.authoritySource === "plugin-local" && priorOperationId !== undefined
+            ? (db
+                .prepare("SELECT * FROM executions WHERE operation_id = ? AND authority_source = 'plugin-local' AND grant_jti IS NULL AND plan_id LIKE 'direct:%'")
+                .get(priorOperationId) as unknown as Row | undefined)
+            : undefined
+        const existing = existingOpaque ?? priorLocal
         if (existing !== undefined) {
           const claimContext = contextOfNormalized(binding)
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          const legacyPriorLocal = existingOpaque === undefined && priorLocal !== undefined
+          const expectedPlanId = legacyPriorLocal ? directPlanIdOf({ ...binding, operationId: priorOperationId ?? null }) : planId
+          if (existing.plan_id !== expectedPlanId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
