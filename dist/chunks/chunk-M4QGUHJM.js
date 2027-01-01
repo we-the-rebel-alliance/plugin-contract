@@ -2970,9 +2970,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isPromise } from "node:util/types";
 
 // src/internal/synthetic.ts
+import { isPromise } from "node:util/types";
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var trusted = /* @__PURE__ */ new WeakMap();
 function invalid(what) {
@@ -3066,6 +3066,26 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
 }
 function cloneSyntheticJson(value, what) {
   return cloneJson(value, what, false, true);
+}
+function isPlainNativePromise(value) {
+  if (!isPromise(value)) return false;
+  try {
+    if (Object.getPrototypeOf(value) !== Promise.prototype) return false;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "string") return false;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor === void 0 || !Object.prototype.hasOwnProperty.call(descriptor, "value")) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function cloneSyntheticHostOptions(value, what = "host options") {
+  if (!plain(value)) invalid(`${what} must be an object of plugin JSON options`);
+  const cloned = cloneJson(value, what, false, true);
+  if (!plain(cloned)) invalid(`${what} must be an object of plugin JSON options`);
+  return cloned;
 }
 function validateSyntheticResponseHeaders(headers, where = "provider response.headers") {
   if (headers === void 0) return void 0;
@@ -3200,30 +3220,43 @@ function valueNamesTarget(value, target) {
 }
 function expectedTransitionOf(value, where, target) {
   if (!plain(value)) invalid(`${where}.state must be an object with path, optional identity, before and after`);
-  if (!Array.isArray(value.path)) invalid(`${where}.state.path must be an array of state keys`);
+  const rawPath = ownField(value, "path", `${where}.state`);
+  if (!Array.isArray(rawPath)) invalid(`${where}.state.path must be an array of state keys`);
   const path = [];
-  for (const [index, segment] of value.path.entries()) {
+  for (let index = 0; index < rawPath.length; index += 1) {
+    const segment = ownArrayItem(rawPath, index, `${where}.state.path`);
     if (typeof segment !== "string" || segment.trim() === "") invalid(`${where}.state.path[${index}] must be a non-empty key`);
     path.push(segment);
   }
   let identity;
-  if (value.identity !== void 0) {
-    if (!plain(value.identity) || Object.keys(value.identity).length === 0) {
+  const rawIdentity = ownField(value, "identity", `${where}.state`);
+  if (rawIdentity !== void 0) {
+    if (!plain(rawIdentity) || Object.keys(rawIdentity).length === 0) {
       invalid(`${where}.state.identity must be a non-empty identity object`);
     }
-    for (const [key, item] of Object.entries(value.identity)) {
+    for (const [key, item] of ownRecordEntries(rawIdentity, `${where}.state.identity`)) {
       if (key.trim() === "" || item === void 0) invalid(`${where}.state.identity.${key || "(empty)"} must be a JSON identity field`);
     }
-    identity = cloneJson(value.identity, `${where}.state.identity`);
+    identity = cloneJson(rawIdentity, `${where}.state.identity`);
     checkNoRealCredentials(identity, `${where}.state.identity`);
   }
-  const hasBefore = Object.prototype.hasOwnProperty.call(value, "before");
-  const hasAfter = Object.prototype.hasOwnProperty.call(value, "after");
-  if (hasBefore && value.before === void 0) invalid(`${where}.state.before must be a JSON value; omit it when the entity is absent`);
-  if (hasAfter && value.after === void 0) invalid(`${where}.state.after must be a JSON value; omit it when the entity is absent`);
+  const beforeDescriptor = Object.getOwnPropertyDescriptor(value, "before");
+  const afterDescriptor = Object.getOwnPropertyDescriptor(value, "after");
+  if (beforeDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(beforeDescriptor, "value")) {
+    invalid(`${where}.state.before must be a data property, not a getter or setter`);
+  }
+  if (afterDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(afterDescriptor, "value")) {
+    invalid(`${where}.state.after must be a data property, not a getter or setter`);
+  }
+  const hasBefore = beforeDescriptor !== void 0;
+  const hasAfter = afterDescriptor !== void 0;
+  const beforeRaw = beforeDescriptor?.value;
+  const afterRaw = afterDescriptor?.value;
+  if (hasBefore && beforeRaw === void 0) invalid(`${where}.state.before must be a JSON value; omit it when the entity is absent`);
+  if (hasAfter && afterRaw === void 0) invalid(`${where}.state.after must be a JSON value; omit it when the entity is absent`);
   if (!hasBefore && !hasAfter) invalid(`${where}.state must declare at least one of before or after`);
-  const before = hasBefore ? cloneJson(value.before, `${where}.state.before`) : void 0;
-  const after = hasAfter ? cloneJson(value.after, `${where}.state.after`) : void 0;
+  const before = hasBefore ? cloneJson(beforeRaw, `${where}.state.before`) : void 0;
+  const after = hasAfter ? cloneJson(afterRaw, `${where}.state.after`) : void 0;
   if (hasBefore) checkNoRealCredentials(before, `${where}.state.before`);
   if (hasAfter) checkNoRealCredentials(after, `${where}.state.after`);
   if (hasBefore && hasAfter && canonicalJson(before) === canonicalJson(after)) {
@@ -3240,17 +3273,21 @@ function expectedTransitionOf(value, where, target) {
 }
 function expectedEffectOf(value, where, accounts) {
   if (!plain(value)) invalid(`${where} must be an object with operation, account, target and state`);
-  if (typeof value.operation !== "string" || value.operation.trim() === "") invalid(`${where}.operation must be a non-empty operation`);
-  if (typeof value.target !== "string" || value.target.trim() === "") invalid(`${where}.target must be a non-empty target`);
-  if (typeof value.account !== "string" || value.account.trim() === "") invalid(`${where}.account must be a non-empty account alias`);
-  if (!isAlias(value.account)) invalid(`${where}.account must be a valid lowercase alias`);
-  if (accounts.length > 0 && !accounts.some((account) => account.alias === value.account)) {
-    invalid(`${where}.account ${JSON.stringify(value.account)} is not one of the fixture accounts ${accounts.map((account) => account.alias).join(", ")}`);
+  const operation = ownField(value, "operation", where);
+  const target = ownField(value, "target", where);
+  const account = ownField(value, "account", where);
+  if (typeof operation !== "string" || operation.trim() === "") invalid(`${where}.operation must be a non-empty operation`);
+  if (typeof target !== "string" || target.trim() === "") invalid(`${where}.target must be a non-empty target`);
+  if (typeof account !== "string" || account.trim() === "") invalid(`${where}.account must be a non-empty account alias`);
+  if (!isAlias(account)) invalid(`${where}.account must be a valid lowercase alias`);
+  if (accounts.length > 0 && !accounts.some((entry) => entry.alias === account)) {
+    invalid(`${where}.account ${JSON.stringify(account)} is not one of the fixture accounts ${accounts.map((entry) => entry.alias).join(", ")}`);
   }
-  if (secretKinds(value.operation).length > 0 || secretKinds(value.target).length > 0) invalid(`${where} looks like a real credential`);
-  if (value.state === void 0) invalid(`${where}.state must declare the independent expected before/after state transition`);
-  const state = expectedTransitionOf(value.state, where, value.target);
-  return { operation: value.operation, account: value.account, target: value.target, state };
+  if (secretKinds(operation).length > 0 || secretKinds(target).length > 0) invalid(`${where} looks like a real credential`);
+  const stateValue = ownField(value, "state", where);
+  if (stateValue === void 0) invalid(`${where}.state must declare the independent expected before/after state transition`);
+  const state = expectedTransitionOf(stateValue, where, target);
+  return { operation, account, target, state };
 }
 function ownSpecValue(spec, key) {
   const descriptor = Object.getOwnPropertyDescriptor(spec, key);
@@ -3258,105 +3295,150 @@ function ownSpecValue(spec, key) {
   if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${key} must be a data property, not a getter or setter`);
   return descriptor.value;
 }
+function ownField(value, key, where) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}.${key} must be a data property, not a getter or setter`);
+  return descriptor.value;
+}
+function ownArrayItem(value, index, where) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`);
+  return descriptor.value;
+}
+function ownRecordEntries(value, where) {
+  const entries = [];
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === void 0) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`);
+    entries.push([key, descriptor.value]);
+  }
+  return entries;
+}
 function syntheticProviderFixture(spec) {
   if (!plain(spec)) invalid("the fixture spec must be an object");
-  if (typeof spec.plugin !== "string" || spec.plugin.trim() === "") invalid("plugin must name the plugin's manifest name");
-  const accountsInput = spec.accounts ?? [];
+  const specRecord = spec;
+  const pluginName = ownSpecValue(specRecord, "plugin");
+  if (typeof pluginName !== "string" || pluginName.trim() === "") invalid("plugin must name the plugin's manifest name");
+  const accountsRaw = ownSpecValue(specRecord, "accounts");
+  const accountsInput = accountsRaw ?? [];
   if (!Array.isArray(accountsInput)) invalid("accounts must be an array");
   const aliases = /* @__PURE__ */ new Set();
   const accounts = [];
-  for (const [index, account] of accountsInput.entries()) {
-    if (!plain(account)) invalid(`accounts[${index}] must be an object`);
-    if (typeof account.alias !== "string" || !isAlias(account.alias)) invalid(`accounts[${index}].alias must be a valid lowercase alias`);
-    if (aliases.has(account.alias)) invalid(`accounts repeats alias ${account.alias}`);
-    aliases.add(account.alias);
-    if (account.profile !== void 0 && !plain(account.profile)) invalid(`accounts[${index}].profile must be an object`);
-    const profile = account.profile === void 0 ? void 0 : cloneJson(account.profile, `accounts[${index}].profile`);
-    if (profile !== void 0) checkNoRealCredentials(profile, `accounts[${index}].profile`);
-    const credential = checkSyntheticCredential(account.credential, `accounts[${index}].credential`);
+  for (let index = 0; index < accountsInput.length; index += 1) {
+    const account = ownArrayItem(accountsInput, index, "accounts");
+    const where = `accounts[${index}]`;
+    if (!plain(account)) invalid(`${where} must be an object`);
+    const alias = ownField(account, "alias", where);
+    if (typeof alias !== "string" || !isAlias(alias)) invalid(`${where}.alias must be a valid lowercase alias`);
+    if (aliases.has(alias)) invalid(`accounts repeats alias ${alias}`);
+    aliases.add(alias);
+    const profileRaw = ownField(account, "profile", where);
+    if (profileRaw !== void 0 && !plain(profileRaw)) invalid(`${where}.profile must be an object`);
+    const profile = profileRaw === void 0 ? void 0 : cloneJson(profileRaw, `${where}.profile`);
+    if (profile !== void 0) checkNoRealCredentials(profile, `${where}.profile`);
+    const credential = checkSyntheticCredential(ownField(account, "credential", where), `${where}.credential`);
     accounts.push({
-      alias: account.alias,
+      alias,
       ...profile === void 0 ? {} : { profile },
       ...credential === void 0 ? {} : { credential }
     });
   }
-  const rawOptions = ownSpecValue(spec, "options");
-  const rawMcpStatus = ownSpecValue(spec, "mcpStatus");
+  const rawOptions = ownSpecValue(specRecord, "options");
+  const rawMcpStatus = ownSpecValue(specRecord, "mcpStatus");
   const options = rawOptions === void 0 ? deepFreeze({}) : checkOptions(rawOptions);
   const mcpStatus = rawMcpStatus === void 0 ? deepFreeze({}) : checkMcpStatus(rawMcpStatus);
-  const rawState = spec.state ?? {};
+  const rawStateInput = ownSpecValue(specRecord, "state");
+  const rawState = rawStateInput ?? {};
   if (!plain(rawState)) invalid("state must be an object");
   const state = cloneJson(rawState, "state");
   checkNoRealCredentials(state, "state");
-  const rawInputs = spec.inputs ?? {};
+  const rawInputsInput = ownSpecValue(specRecord, "inputs");
+  const rawInputs = rawInputsInput ?? {};
   if (!plain(rawInputs)) invalid("inputs must be a map of method name to input object");
   const inputs = {};
-  for (const [method, input] of Object.entries(rawInputs)) {
+  for (const [method, input] of ownRecordEntries(rawInputs, "inputs")) {
     if (!plain(input)) invalid(`inputs.${method} must be an object`);
     const cloned = cloneJson(input, `inputs.${method}`);
     checkNoRealCredentials(cloned, `inputs.${method}`);
     inputs[method] = cloned;
   }
   let expectedEffects = {};
-  if (spec.expectedEffects !== void 0) {
-    if (!plain(spec.expectedEffects)) invalid("expectedEffects must be a map of method name to expected operation/account/target");
-    for (const [method, expected] of Object.entries(spec.expectedEffects)) {
+  const rawExpectedInput = ownSpecValue(specRecord, "expectedEffects");
+  if (rawExpectedInput !== void 0) {
+    if (!plain(rawExpectedInput)) invalid("expectedEffects must be a map of method name to expected operation/account/target");
+    for (const [method, expected] of ownRecordEntries(rawExpectedInput, "expectedEffects")) {
       if (method.trim() === "") invalid("expectedEffects keys must be method names");
       expectedEffects[method] = expectedEffectOf(expected, `expectedEffects.${method}`, accounts);
     }
   }
   expectedEffects = cloneJson(expectedEffects, "expectedEffects");
-  if (spec.fetch !== void 0 && typeof spec.fetch !== "function") invalid("fetch must be a function");
+  const fetchRaw = ownSpecValue(specRecord, "fetch");
+  if (fetchRaw !== void 0 && typeof fetchRaw !== "function") invalid("fetch must be a function");
   let mcp;
-  if (spec.mcp !== void 0) {
-    if (!plain(spec.mcp)) invalid("mcp must be an object");
-    if (!Array.isArray(spec.mcp.tools)) invalid("mcp.tools must be an array");
+  const rawMcp = ownSpecValue(specRecord, "mcp");
+  if (rawMcp !== void 0) {
+    if (!plain(rawMcp)) invalid("mcp must be an object");
+    const rawTools = ownField(rawMcp, "tools", "mcp");
+    if (!Array.isArray(rawTools)) invalid("mcp.tools must be an array");
     const names = /* @__PURE__ */ new Set();
     const tools = [];
-    for (const [index, tool] of spec.mcp.tools.entries()) {
-      if (!plain(tool)) invalid(`mcp.tools[${index}] must be an object`);
-      if (typeof tool.name !== "string" || tool.name.trim() === "") invalid(`mcp.tools[${index}].name must be a non-empty string`);
-      if (secretKinds(tool.name).length > 0) invalid("mcp.tools names must not contain a real credential; use a neutral tool name");
-      if (names.has(tool.name)) invalid(`mcp.tools repeats a tool name at index ${index}`);
-      names.add(tool.name);
-      if (tool.mutating !== void 0 && typeof tool.mutating !== "boolean") invalid(`mcp.tools[${index}].mutating must be a boolean`);
-      if (tool.arguments !== void 0 && !plain(tool.arguments)) invalid(`mcp.tools[${index}].arguments must be an object`);
-      const args = tool.arguments === void 0 ? void 0 : cloneJson(tool.arguments, `mcp.tools[${index}].arguments`);
-      if (args !== void 0) checkNoRealCredentials(args, `mcp.tools[${index}].arguments`);
+    for (let index = 0; index < rawTools.length; index += 1) {
+      const tool = ownArrayItem(rawTools, index, "mcp.tools");
+      const where = `mcp.tools[${index}]`;
+      if (!plain(tool)) invalid(`${where} must be an object`);
+      const toolName = ownField(tool, "name", where);
+      if (typeof toolName !== "string" || toolName.trim() === "") invalid(`${where}.name must be a non-empty string`);
+      if (secretKinds(toolName).length > 0) invalid("mcp.tools names must not contain a real credential; use a neutral tool name");
+      if (names.has(toolName)) invalid(`mcp.tools repeats a tool name at index ${index}`);
+      names.add(toolName);
+      const mutating = ownField(tool, "mutating", where);
+      if (mutating !== void 0 && typeof mutating !== "boolean") invalid(`${where}.mutating must be a boolean`);
+      const argumentsRaw = ownField(tool, "arguments", where);
+      if (argumentsRaw !== void 0 && !plain(argumentsRaw)) invalid(`${where}.arguments must be an object`);
+      const args = argumentsRaw === void 0 ? void 0 : cloneJson(argumentsRaw, `${where}.arguments`);
+      if (args !== void 0) checkNoRealCredentials(args, `${where}.arguments`);
       tools.push({
-        name: tool.name,
-        ...tool.mutating === void 0 ? {} : { mutating: tool.mutating },
+        name: toolName,
+        ...mutating === void 0 ? {} : { mutating },
         ...args === void 0 ? {} : { arguments: args }
       });
     }
-    if (spec.mcp.call !== void 0 && typeof spec.mcp.call !== "function") invalid("mcp.call must be a function");
-    const call = spec.mcp.call;
+    const callRaw = ownField(rawMcp, "call", "mcp");
+    if (callRaw !== void 0 && typeof callRaw !== "function") invalid("mcp.call must be a function");
+    const call = callRaw;
     mcp = { tools, ...call === void 0 ? {} : { call } };
   }
-  if (spec.answerAsk !== void 0 && typeof spec.answerAsk !== "function") invalid("answerAsk must be a function");
+  const answerAskRaw = ownSpecValue(specRecord, "answerAsk");
+  if (answerAskRaw !== void 0 && typeof answerAskRaw !== "function") invalid("answerAsk must be a function");
   let uncertain;
-  if (spec.uncertain !== void 0) {
-    if (!plain(spec.uncertain) || typeof spec.uncertain.method !== "string" || spec.uncertain.method.trim() === "") {
+  const rawUncertain = ownSpecValue(specRecord, "uncertain");
+  if (rawUncertain !== void 0) {
+    if (!plain(rawUncertain)) invalid("uncertain.method must name a mutation method");
+    const method = ownField(rawUncertain, "method", "uncertain");
+    if (typeof method !== "string" || method.trim() === "") {
       invalid("uncertain.method must name a mutation method");
     }
-    uncertain = Object.freeze({ method: spec.uncertain.method });
+    uncertain = Object.freeze({ method });
   }
   const canonical = {
-    plugin: spec.plugin,
+    plugin: pluginName,
     accounts,
     options,
     state,
     inputs,
     expectedEffects,
     mcpStatus,
-    ...spec.fetch === void 0 ? {} : { fetch: spec.fetch },
+    ...fetchRaw === void 0 ? {} : { fetch: fetchRaw },
     ...mcp === void 0 ? {} : { mcp },
-    ...spec.answerAsk === void 0 ? {} : { answerAsk: spec.answerAsk },
+    ...answerAskRaw === void 0 ? {} : { answerAsk: answerAskRaw },
     ...uncertain === void 0 ? {} : { uncertain }
   };
   const fixture = Object.freeze({
     kind: "synthetic-provider-fixture",
-    plugin: spec.plugin,
+    plugin: pluginName,
     accounts: deepFreeze(accounts),
     options,
     state: deepFreeze(cloneJson(state, "state")),
@@ -3635,6 +3717,14 @@ var TurnLog = class {
 };
 
 // src/internal/host/index.ts
+function ownHostOptions(raw) {
+  const descriptor = Object.getOwnPropertyDescriptor(raw, "options");
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    throw new Error("SYNTHETIC_FIXTURE_INVALID: host options must be a data property, not a getter or setter");
+  }
+  return descriptor.value;
+}
 var SDK = ["@opencode", "sdk"].join("/");
 var PLUGIN_HOST = ["@opencode", "plugin", "host"].join("/");
 function packageRootOf(file) {
@@ -3688,7 +3778,7 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     if (adapters.answerAsk === void 0) return "deny";
     try {
       const returned = adapters.answerAsk(ask);
-      const decision = isPromise(returned) ? await returned : returned;
+      const decision = isPlainNativePromise(returned) ? await returned : returned;
       return decision === "approve" || decision === "deny" ? decision : "deny";
     } catch {
       return "deny";
@@ -3720,12 +3810,27 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     credentials: callContext.credentials,
     recordEffect
   };
+  const readContextState = () => {
+    const descriptor = Object.getOwnPropertyDescriptor(context, "state");
+    if (descriptor === void 0 || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be an own data object, not an accessor. Next step: keep context.state as a plain state object.");
+    }
+    const raw = descriptor.value;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be a plain object, not null, an array or a primitive. Next step: keep context.state as a plain state object.");
+    }
+    const cloned = cloneSyntheticJson(raw, "provider state");
+    if (typeof cloned !== "object" || cloned === null || Array.isArray(cloned)) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be a plain object, not null, an array or a primitive. Next step: keep context.state as a plain state object.");
+    }
+    checkSyntheticStateCredentials(cloned, "provider state");
+    return cloned;
+  };
   const errorOutcome = (error2) => {
     let outcomeState;
     let stateProblem;
     try {
-      outcomeState = cloneSyntheticJson(context.state, "provider state");
-      checkSyntheticStateCredentials(outcomeState, "provider state");
+      outcomeState = readContextState();
     } catch (stateError) {
       outcomeState = initialState;
       stateProblem = stateError;
@@ -3741,8 +3846,7 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
   const finish = (extra) => {
     try {
       if (extra.response !== void 0) validateAdapterResponseFields(extra.response);
-      const outcomeState = cloneSyntheticJson(context.state, "provider state");
-      checkSyntheticStateCredentials(outcomeState, "provider state");
+      const outcomeState = readContextState();
       const outcomeEffects = cloneSyntheticJson(effects, "provider effects");
       const response = extra.response === void 0 ? void 0 : cloneSyntheticJson(extra.response, "provider response");
       const output = extra.output === void 0 ? void 0 : cloneSyntheticJson(extra.output, "provider output");
@@ -3762,14 +3866,14 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
       const request = payload["request"];
       if (adapters.fetch === void 0) throw new Error("UNAVAILABLE: the synthetic provider fixture has no fetch handler. Next step: supply fetch in syntheticProviderFixture.");
       const returned = adapters.fetch(request, context);
-      if (isPromise(returned)) return finish({ response: await returned });
+      if (isPlainNativePromise(returned)) return finish({ response: await returned });
       return finish({ response: returned });
     }
     if (kind === "mcp-call") {
       const call = payload["call"];
       if (adapters.mcpCall === void 0) throw new Error("UNAVAILABLE: the synthetic provider fixture has no mcp.call handler. Next step: supply mcp.call in syntheticProviderFixture.");
       const returned = adapters.mcpCall(call, context);
-      if (isPromise(returned)) return finish({ output: await returned });
+      if (isPlainNativePromise(returned)) return finish({ output: await returned });
       return finish({ output: returned });
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`);
@@ -3928,6 +4032,13 @@ var RemoteSyntheticView = class {
 async function createHost(options) {
   let serialized;
   let adapters = {};
+  let safeHostOptions;
+  try {
+    const hostOptions = ownHostOptions(options);
+    if (hostOptions !== void 0) safeHostOptions = cloneSyntheticHostOptions(hostOptions);
+  } catch (error2) {
+    return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
+  }
   if (options.fixture !== void 0) {
     const spec = syntheticFixtureSpec(options.fixture);
     if (spec === void 0) {
@@ -3937,7 +4048,7 @@ async function createHost(options) {
       return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_MISMATCH: the synthetic provider fixture was built for ${spec.plugin}, not ${options.pluginId}. Next step: build it for this plugin.`);
     }
     if (options.manifest !== void 0) {
-      const effective = { ...spec.options ?? {}, ...options.options ?? {} };
+      const effective = { ...spec.options ?? {}, ...safeHostOptions ?? {} };
       if (options.manifest.accounts !== void 0 && (spec.accounts ?? []).length > 0) {
         effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
       }
@@ -3956,8 +4067,9 @@ async function createHost(options) {
   } catch (error2) {
     return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
   }
-  const { fixture: _fixture, ...workerOptions } = options;
+  const { fixture: _fixture, ...restWorkerOptions } = options;
   void _fixture;
+  const workerOptions = safeHostOptions === void 0 ? restWorkerOptions : { ...restWorkerOptions, options: safeHostOptions };
   const init = { options: workerOptions, ...serialized === void 0 ? {} : { synthetic: serialized } };
   let workspace;
   try {

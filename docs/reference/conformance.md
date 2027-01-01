@@ -237,8 +237,10 @@ const report = await runConformance(pluginDir, {
   awake plugin.
   Ordinary data-only structures are checked by descriptors before serialization or getters: dates, class instances,
   maps, callable `toJSON` serializers, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol
-  fields and real-looking string leaves or keys are refused without echoing secrets. Valid data is cloned and frozen,
-  and included in the fixture digest. Reserved authority and execution keys (`access`, `accounts`, `allowUntestedHost`,
+  fields and real-looking string leaves or keys are refused without echoing secrets. Fixture construction reads own data
+  descriptors for accounts, profiles, state, inputs, tools and top-level fields before validation, ignoring inherited
+  getters and rejecting accessors without invoking them while keeping adapter functions as functions. Valid data is
+  cloned and frozen, and included in the fixture digest. Reserved authority and execution keys (`access`, `accounts`, `allowUntestedHost`,
   `execution`) are refused at every depth in fixture options, and prototype keys (`__proto__`, `constructor`, `prototype`)
   and any `toJSON` key are refused for fixture options and MCP status, while ordinary JSON provider state, inputs,
   profiles and adapter results keep own keys such as these as data without mutating prototypes or running serializers
@@ -252,11 +254,15 @@ const report = await runConformance(pluginDir, {
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
   child. The parent bridge descriptor-validates and clones returned state, effects, response body and output to plain
-  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only native Promises are
-  awaited; sync adapter returns, custom thenables and `then` accessors are descriptor-checked without invocation.
-  Adapter error `name`, `message` and `code` fields are read descriptor-only through the prototype chain with a safe
-  fallback, and adapter errors and uncertainty still carry the mutated state and recorded effects as evidence. Unsafe
-  provider state credentials are rejected without echoing values while valid recorded effects stay visible. Omitted
+  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only plain, uncustomized
+  native Promises are awaited; Promise subclasses, customized promises, sync adapter returns, custom thenables and
+  `then` accessors are descriptor-checked or rejected without invoking properties. Adapter error `name`, `message` and
+  `code` fields are read descriptor-only through the prototype chain with a safe fallback, and adapter errors and
+  uncertainty still carry the mutated state and recorded effects as evidence. Provider state is read from its own data
+  descriptor and must stay a plain object on success and errors, with effects absorbed independently when state is
+  invalid; unsafe provider state credentials are rejected without echoing values while valid recorded effects stay
+  visible. Host and fixture options are descriptor-validated, including nested account profiles, before merging, IPC or
+  schema validation. Omitted
   response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
   invalid header names or values, and failed response construction stay failures; a request is marked successful only
   after the Response is constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`

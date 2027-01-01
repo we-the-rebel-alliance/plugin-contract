@@ -687,6 +687,70 @@ describe("the trusted synthetic provider fixture", () => {
     assert.deepEqual((opaque as unknown as { options: Record<string, unknown> }).options, {})
   })
 
+  test("fixture construction validates descriptors before reading nested getters while accepting adapter functions", () => {
+    let profileGets = 0
+    let inputGets = 0
+    let toolGets = 0
+    let stateGets = 0
+    let pluginGets = 0
+    const inheritedAccount = Object.assign(Object.create({ get profile() { profileGets += 1; return { region: "eu" } } }), {
+      alias: "work",
+      credential: "synthetic-work",
+    })
+    const inheritedProfile = syntheticProviderFixture({ plugin: "fixture", accounts: [inheritedAccount] })
+    assert.equal(profileGets, 0, "inherited account profile getter never ran")
+    assert.equal(inheritedProfile.accounts[0]?.profile, undefined)
+
+    const ownProfileAccount: Record<string, unknown> = { alias: "work", credential: "synthetic-work" }
+    Object.defineProperty(ownProfileAccount, "profile", { enumerable: true, get() { profileGets += 1; return { region: "eu" } } })
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [ownProfileAccount] as never }), /profile must be a data property/)
+    assert.equal(profileGets, 0, "own account profile getter never ran")
+
+    const inputsWithGetter: Record<string, unknown> = {}
+    Object.defineProperty(inputsWithGetter, "probe", { enumerable: true, get() { inputGets += 1; return {} } })
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: inputsWithGetter as never }), /inputs.*data property/)
+    assert.equal(inputGets, 0, "input-map entry getter never ran")
+    const inheritedInputsSpec = Object.assign(Object.create({ get inputs() { inputGets += 1; return { probe: {} } } }), { plugin: "fixture" })
+    const inheritedInputs = syntheticProviderFixture(inheritedInputsSpec as never)
+    assert.equal(inputGets, 0, "inherited input-map getter never ran")
+    assert.deepEqual(inheritedInputs.inputs, {})
+
+    const toolWithGetter: Record<string, unknown> = {}
+    Object.defineProperty(toolWithGetter, "name", { enumerable: true, get() { toolGets += 1; return "read_file" } })
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [toolWithGetter] } as never }), /name must be a data property/)
+    assert.equal(toolGets, 0, "tool-name getter never ran")
+    const inheritedTool = Object.create({ get name() { toolGets += 1; return "read_file" } })
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [inheritedTool] } as never }), /name must be a non-empty string/)
+    assert.equal(toolGets, 0, "inherited tool-name getter never ran")
+
+    const inheritedStateSpec = Object.assign(Object.create({ get state() { stateGets += 1; return { record: 1 } } }), { plugin: "fixture" })
+    const inheritedState = syntheticProviderFixture(inheritedStateSpec as never)
+    assert.equal(stateGets, 0, "inherited fixture-state getter never ran")
+    assert.deepEqual(inheritedState.state, {})
+    const ownStateSpec: Record<string, unknown> = { plugin: "fixture" }
+    Object.defineProperty(ownStateSpec, "state", { enumerable: true, get() { stateGets += 1; return { record: 1 } } })
+    assert.throws(() => syntheticProviderFixture(ownStateSpec as never), /state must be a data property/)
+    assert.equal(stateGets, 0, "own fixture-state getter never ran")
+
+    const inheritedPluginSpec = Object.create({ get plugin() { pluginGets += 1; return "fixture" } })
+    assert.throws(() => syntheticProviderFixture(inheritedPluginSpec as never), /plugin must name the plugin/)
+    assert.equal(pluginGets, 0, "inherited plugin getter never ran")
+
+    const fetchFn = () => ({ status: 200, body: {} })
+    const callFn = () => ({ ok: true })
+    const answerFn = (): "deny" => "deny"
+    const withAdapters = syntheticProviderFixture({
+      plugin: "fixture",
+      fetch: fetchFn,
+      mcp: { tools: [{ name: "read_file", arguments: { id: "P1" } }], call: callFn },
+      answerAsk: answerFn,
+    })
+    const adapterSpec = syntheticFixtureSpec(withAdapters)
+    assert.equal(adapterSpec?.fetch, fetchFn, "valid fetch function stays an adapter function")
+    assert.equal(adapterSpec?.mcp?.call, callFn, "valid MCP call function stays an adapter function")
+    assert.equal(adapterSpec?.answerAsk, answerFn, "valid answerAsk function stays an adapter function")
+  })
+
   test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 240_000 }, async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
@@ -2623,6 +2687,236 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       for (const server of mcp.mcp.data ?? []) assert.equal(Object.hasOwn(server, "status"), false, "no-fixture servers never claim connected status")
     } finally {
       await run.close()
+    }
+  })
+
+  test("public createHost rejects subclassed and customized promises in adapter IPC handlers", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "fixture.ask_read", resource: "*", effect: "ask" as const }]
+    let promiseKind = "subclass"
+    let thenGets = 0
+    let constructorGets = 0
+    class SubPromise extends Promise<unknown> {}
+    Object.defineProperty(SubPromise.prototype, "then", {
+      configurable: true,
+      get() {
+        thenGets += 1
+        return Promise.prototype.then
+      },
+    })
+    const customizedPromise = (value: unknown): Promise<unknown> => {
+      const promise = Promise.resolve(value)
+      Object.defineProperty(promise, "constructor", {
+        configurable: true,
+        get() {
+          constructorGets += 1
+          return Promise
+        },
+      })
+      return promise
+    }
+    const trickyPromise = (value: unknown): Promise<unknown> => (promiseKind === "subclass" ? new SubPromise((resolve) => resolve(value)) : customizedPromise(value))
+    let answerMode = "approve"
+    const answerAsk = (): unknown => {
+      if (answerMode === "subclass" || answerMode === "constructor") {
+        promiseKind = answerMode
+        return trickyPromise("deny")
+      }
+      return "approve"
+    }
+    const handler = (ctx: SyntheticProviderContext, path: "fetch" | "mcp"): unknown => {
+      ctx.state["applied"] = true
+      ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+      if (answerMode === "subclass" || answerMode === "constructor") {
+        promiseKind = answerMode
+        return trickyPromise(path === "mcp" ? { id: "P1" } : { status: 200, body: { id: "P1" } })
+      }
+      return path === "mcp" ? { id: "P1" } : { status: 200, body: { id: "P1" } }
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { applied: false },
+      fetch(_request, ctx) {
+        return handler(ctx, "fetch") as never
+      },
+      mcp: {
+        tools: [{ name: "send_file", mutating: true }],
+        call(_call, ctx) {
+          return handler(ctx, "mcp")
+        },
+      },
+      answerAsk: answerAsk as never,
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      for (const kind of ["subclass", "constructor"]) {
+        answerMode = kind
+        thenGets = 0
+        constructorGets = 0
+        const effectsBefore = synthetic.effects.length
+        const requestsBefore = synthetic.requests.length
+        const reply = await run.call("ask_read", { account: "work" }, { rules, askProbe: "refusal" })
+        assert.equal(reply.ok, false, `${kind}: customized answerAsk promise denies`)
+        if (!reply.ok) assert.equal(reply.code, "PERMISSION_DENIED")
+        assert.equal(thenGets, 0, `${kind}: subclass then getter never ran`)
+        assert.equal(constructorGets, 0, `${kind}: promise constructor getter never ran`)
+        assert.equal(synthetic.effects.length - effectsBefore, 0, `${kind}: denied ask emits no effect`)
+        assert.equal(synthetic.requests.length - requestsBefore, 0, `${kind}: denied ask emits no provider request`)
+
+        for (const currentPath of ["fetch", "mcp"] as const) {
+          answerMode = kind
+          thenGets = 0
+          constructorGets = 0
+          await synthetic.resetState()
+          const startEffects = synthetic.effects.length
+          const startRequests = synthetic.requests.length
+          const adapterReply = currentPath === "mcp"
+            ? await run.invokeMcp!({ server: "fixture-work", tool: "send_file", arguments: {}, account: "work", rules: [{ action: "*", resource: "*", effect: "allow" }] })
+            : await run.call("ask_read", { account: "work" }, { rules: [{ action: "*", resource: "*", effect: "allow" }] })
+          assert.equal(adapterReply.ok, false, `${kind}/${currentPath}: customized adapter promise fails`)
+          assert.equal(thenGets, 0, `${kind}/${currentPath}: subclass then getter never ran`)
+          assert.equal(constructorGets, 0, `${kind}/${currentPath}: constructor getter never ran`)
+          assert.equal(synthetic.state["applied"], true, `${kind}/${currentPath}: state evidence preserved`)
+          assert.equal(synthetic.effects.length - startEffects, 1, `${kind}/${currentPath}: effect evidence preserved`)
+          if (currentPath === "fetch") {
+            const requests = synthetic.requests.slice(startRequests)
+            assert.equal(requests.length, 1)
+            assert.equal(requests[0]?.ok, false, "request never marked success")
+          }
+        }
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost rejects null, array and accessor context.state replacements while retaining effects", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    let mode = "null-throw"
+    let stateGets = 0
+    const handler = (ctx: SyntheticProviderContext, path: "fetch" | "mcp"): unknown => {
+      ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+      if (mode.startsWith("null")) (ctx as { state: unknown }).state = null
+      else if (mode.startsWith("array")) (ctx as { state: unknown }).state = []
+      else {
+        Object.defineProperty(ctx, "state", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            stateGets += 1
+            throw new Error("replacement state getter")
+          },
+        })
+      }
+      if (mode.endsWith("throw")) throw new Error("failed after replacing state")
+      return path === "mcp" ? { id: "P1" } : { status: 200, body: { id: "P1" } }
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { applied: null },
+      fetch(_request, ctx) {
+        return handler(ctx, "fetch") as never
+      },
+      mcp: {
+        tools: [{ name: "send_file", mutating: true }],
+        call(_call, ctx) {
+          return handler(ctx, "mcp")
+        },
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      for (const currentPath of ["fetch", "mcp"] as const) {
+        for (const current of ["null-throw", "null-return", "array-throw", "array-return", "getter-throw", "getter-return"]) {
+          mode = current
+          stateGets = 0
+          await synthetic.resetState()
+          const effectsBefore = synthetic.effects.length
+          const requestsBefore = synthetic.requests.length
+          const reply = currentPath === "mcp"
+            ? await run.invokeMcp!({ server: "fixture-work", tool: "send_file", arguments: {}, account: "work", rules })
+            : await run.call("ask_read", { account: "work" }, { rules })
+          assert.equal(stateGets, 0, `${currentPath}/${current}: replacement state getter never ran`)
+          assert.equal(reply.ok, false, `${currentPath}/${current}: invalid state root rejected`)
+          assert.equal(synthetic.effects.length - effectsBefore, 1, `${currentPath}/${current}: valid effect retained`)
+          assert.deepEqual(synthetic.state, { applied: null }, `${currentPath}/${current}: safe prior state retained`)
+          if (currentPath === "fetch") {
+            const requests = synthetic.requests.slice(requestsBefore)
+            assert.equal(requests.length, 1)
+            assert.equal(requests[0]?.ok, false)
+          }
+        }
+      }
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost descriptor-validates nested host options before merging or schema checks", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const fixture = syntheticProviderFixture({ plugin: "fixture", accounts: [], state: {} })
+    let profileGets = 0
+    let inheritedGets = 0
+    const accountProfile: Record<string, unknown> = {}
+    Object.defineProperty(accountProfile, "region", {
+      enumerable: true,
+      get() {
+        profileGets += 1
+        return "eu"
+      },
+    })
+    const ownGetter = await createPublicHost({
+      version: "2.6.7",
+      directory: providerDirectory,
+      pluginId: "fixture",
+      manifest,
+      fixture,
+      options: { access: "all", accounts: { work: accountProfile } } as never,
+    })
+    try {
+      assert.ok(ownGetter.failure, "nested host option profile getter is rejected")
+      assert.match(ownGetter.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: host options/)
+      assert.equal(profileGets, 0, "nested profile getter never ran during validation")
+      assert.equal(ownGetter.synthetic, undefined, "no worker started for invalid host options")
+    } finally {
+      await ownGetter.close()
+    }
+    const inheritedAccounts = Object.create({
+      get work() {
+        inheritedGets += 1
+        return {}
+      },
+    })
+    const inheritedGetter = await createPublicHost({
+      version: "2.6.7",
+      directory: providerDirectory,
+      pluginId: "fixture",
+      manifest,
+      fixture,
+      options: { access: "all", accounts: inheritedAccounts } as never,
+    })
+    try {
+      assert.ok(inheritedGetter.failure, "inherited host option getter is rejected")
+      assert.equal(inheritedGets, 0, "inherited account getter never ran")
+      assert.equal(inheritedGetter.synthetic, undefined)
+    } finally {
+      await inheritedGetter.close()
     }
   })
 

@@ -22,7 +22,6 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isPromise } from "node:util/types"
 import { toolAction, type PermissionRule } from "../../access.ts"
 import type { HostPrincipal } from "../../credentials.ts"
 import { canonicalJson, type Manifest } from "../../manifest.ts"
@@ -30,8 +29,10 @@ import type { HostRegistration } from "../../register.ts"
 import { secretKinds } from "../secrets.ts"
 import {
   checkSyntheticStateCredentials,
+  cloneSyntheticHostOptions,
   cloneSyntheticJson,
   fixtureOptionsProblems,
+  isPlainNativePromise,
   normalizeSyntheticEffect,
   serializeSyntheticFixture,
   SyntheticRuntime,
@@ -57,8 +58,8 @@ import {
   type SyntheticProviderFixture,
   type SyntheticRequestRecord,
   type SyntheticRuntimeView,
-  validateSyntheticResponseHeaders,
   type SyntheticSerializedFixture,
+  validateSyntheticResponseHeaders,
 } from "../synthetic.ts"
 import { requestActivation, waitForActivation } from "./activation.ts"
 import { HostError } from "./errors.ts"
@@ -69,6 +70,15 @@ export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, typ
 export { automationApi, createAutomation, runAutomation, type AutomationAction, type AutomationApi, type AutomationClient, type AutomationHost, type AutomationResult, type AutomationRunResult, type AutomationSpec, type AutomationTrigger, type HostKind } from "./automation.ts"
 export { TurnLog, type TurnEvent } from "./turn.ts"
 export { HostError } from "./errors.ts"
+
+function ownHostOptions(raw: HostOptions): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(raw as object, "options")
+  if (descriptor === undefined) return undefined
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    throw new Error("SYNTHETIC_FIXTURE_INVALID: host options must be a data property, not a getter or setter")
+  }
+  return descriptor.value
+}
 
 /** The plugin definition OpenCode loads: `Plugin.define({ id, setup })`. */
 export interface PluginDefinition {
@@ -357,6 +367,13 @@ function toolOf(registration: Record<string, unknown>, namespace: string): Recor
 export async function createHostCore(options: HostOptions, synthetic?: SyntheticRuntime): Promise<HostRun> {
   const providerRefusals: string[] = []
   const restoredEnv = new Map<string, string | undefined>()
+  let safeHostOptions: Record<string, unknown> | undefined
+  try {
+    const hostOptions = ownHostOptions(options)
+    if (hostOptions !== undefined) safeHostOptions = cloneSyntheticHostOptions(hostOptions)
+  } catch (error) {
+    return emptyRun(options, undefined, error instanceof Error ? error.message : String(error))
+  }
   if (synthetic !== undefined) {
     for (const account of synthetic.accounts) {
       if (account.credential === undefined || account.profile === undefined) continue
@@ -406,7 +423,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
     return emptyRun(options, entry, failure)
   }
   if (synthetic !== undefined && options.manifest !== undefined) {
-    const effective: Record<string, unknown> = { ...synthetic.options, ...(options.options ?? {}) }
+    const effective: Record<string, unknown> = { ...synthetic.options, ...(safeHostOptions ?? {}) }
     if (options.manifest.accounts !== undefined && synthetic.accounts.length > 0) {
       effective["accounts"] = Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]))
     }
@@ -441,7 +458,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
   const calls: HostCall[] = []
   let setupError: string | undefined
   let setupDone = false
-  let pluginOptions: Readonly<Record<string, unknown>> = { ...(synthetic?.options ?? {}), ...(options.options ?? {}) }
+  let pluginOptions: Readonly<Record<string, unknown>> = { ...(synthetic?.options ?? {}), ...(safeHostOptions ?? {}) }
   if (synthetic !== undefined && synthetic.accounts.length > 0 && options.manifest?.accounts !== undefined) {
     pluginOptions = {
       ...pluginOptions,
@@ -1036,7 +1053,7 @@ async function handleAdapterRequest(
     if (adapters.answerAsk === undefined) return "deny"
     try {
       const returned = adapters.answerAsk(ask)
-      const decision = isPromise(returned) ? await returned : returned
+      const decision = isPlainNativePromise(returned) ? await returned : returned
       return decision === "approve" || decision === "deny" ? decision : "deny"
     } catch {
       return "deny"
@@ -1068,12 +1085,27 @@ async function handleAdapterRequest(
     credentials: callContext.credentials,
     recordEffect,
   }
+  const readContextState = (): Record<string, unknown> => {
+    const descriptor = Object.getOwnPropertyDescriptor(context, "state")
+    if (descriptor === undefined || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be an own data object, not an accessor. Next step: keep context.state as a plain state object.")
+    }
+    const raw = descriptor.value
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be a plain object, not null, an array or a primitive. Next step: keep context.state as a plain state object.")
+    }
+    const cloned = cloneSyntheticJson(raw, "provider state") as Record<string, unknown>
+    if (typeof cloned !== "object" || cloned === null || Array.isArray(cloned)) {
+      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider state must be a plain object, not null, an array or a primitive. Next step: keep context.state as a plain state object.")
+    }
+    checkSyntheticStateCredentials(cloned, "provider state")
+    return cloned
+  }
   const errorOutcome = (error: unknown): SyntheticAdapterOutcome => {
     let outcomeState: Record<string, unknown>
     let stateProblem: unknown
     try {
-      outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
-      checkSyntheticStateCredentials(outcomeState, "provider state")
+      outcomeState = readContextState()
     } catch (stateError) {
       outcomeState = initialState
       stateProblem = stateError
@@ -1089,8 +1121,7 @@ async function handleAdapterRequest(
   const finish = (extra: { readonly response?: unknown; readonly output?: unknown }): SyntheticAdapterOutcome => {
     try {
       if (extra.response !== undefined) validateAdapterResponseFields(extra.response)
-      const outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
-      checkSyntheticStateCredentials(outcomeState, "provider state")
+      const outcomeState = readContextState()
       const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
       const response = extra.response === undefined ? undefined : cloneSyntheticJson(extra.response, "provider response")
       const output = extra.output === undefined ? undefined : cloneSyntheticJson(extra.output, "provider output")
@@ -1110,14 +1141,14 @@ async function handleAdapterRequest(
       const request = payload["request"] as SyntheticFetchRequest
       if (adapters.fetch === undefined) throw new Error("UNAVAILABLE: the synthetic provider fixture has no fetch handler. Next step: supply fetch in syntheticProviderFixture.")
       const returned = adapters.fetch(request, context)
-      if (isPromise(returned)) return finish({ response: await returned })
+      if (isPlainNativePromise(returned)) return finish({ response: await returned })
       return finish({ response: returned })
     }
     if (kind === "mcp-call") {
       const call = payload["call"] as SyntheticMcpCall
       if (adapters.mcpCall === undefined) throw new Error("UNAVAILABLE: the synthetic provider fixture has no mcp.call handler. Next step: supply mcp.call in syntheticProviderFixture.")
       const returned = adapters.mcpCall(call, context)
-      if (isPromise(returned)) return finish({ output: await returned })
+      if (isPlainNativePromise(returned)) return finish({ output: await returned })
       return finish({ output: returned })
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`)
@@ -1257,6 +1288,13 @@ class RemoteSyntheticView implements SyntheticRuntimeView {
 export async function createHost(options: HostOptions): Promise<HostRun> {
   let serialized: SyntheticSerializedFixture | undefined
   let adapters: SyntheticFixtureAdapters = {}
+  let safeHostOptions: Record<string, unknown> | undefined
+  try {
+    const hostOptions = ownHostOptions(options)
+    if (hostOptions !== undefined) safeHostOptions = cloneSyntheticHostOptions(hostOptions)
+  } catch (error) {
+    return emptyRun(options, undefined, error instanceof Error ? error.message : String(error))
+  }
   if (options.fixture !== undefined) {
     const spec = syntheticFixtureSpec(options.fixture)
     if (spec === undefined) {
@@ -1266,7 +1304,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
       return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_MISMATCH: the synthetic provider fixture was built for ${spec.plugin}, not ${options.pluginId}. Next step: build it for this plugin.`)
     }
     if (options.manifest !== undefined) {
-      const effective: Record<string, unknown> = { ...(spec.options ?? {}), ...(options.options ?? {}) }
+      const effective: Record<string, unknown> = { ...(spec.options ?? {}), ...(safeHostOptions ?? {}) }
       if (options.manifest.accounts !== undefined && (spec.accounts ?? []).length > 0) {
         effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
       }
@@ -1285,8 +1323,9 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   } catch (error) {
     return emptyRun(options, undefined, error instanceof Error ? error.message : String(error))
   }
-  const { fixture: _fixture, ...workerOptions } = options
+  const { fixture: _fixture, ...restWorkerOptions } = options
   void _fixture
+  const workerOptions = safeHostOptions === undefined ? restWorkerOptions : { ...restWorkerOptions, options: safeHostOptions }
   const init: HostWorkerInit = { options: workerOptions, ...(serialized === undefined ? {} : { synthetic: serialized }) }
   let workspace: WorkerWorkspace | undefined
   try {

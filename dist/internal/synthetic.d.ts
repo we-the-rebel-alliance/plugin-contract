@@ -258,6 +258,10 @@ export interface SyntheticAdapterBridge {
 }
 /** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
 export declare function cloneSyntheticJson<T>(value: T, what: string): T;
+/** True only for uncustomized native promises from this realm; subclass and property-customized promises are rejected without invocation. */
+export declare function isPlainNativePromise(value: unknown): value is Promise<unknown>;
+/** Descriptor-validate and clone host plugin options input before any spread, IPC or schema validation can access nested getters. */
+export declare function cloneSyntheticHostOptions(value: unknown, what?: string): Record<string, unknown>;
 /** Validate synthetic response headers without invoking accessors, returning their plain string map when present. */
 export declare function validateSyntheticResponseHeaders(headers: unknown, where?: string): Record<string, string> | undefined;
 /** Reject real-looking credentials in provider state without echoing the unsafe leaves. */

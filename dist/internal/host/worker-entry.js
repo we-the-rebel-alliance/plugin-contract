@@ -25197,6 +25197,26 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
   validateJsonData(cloned, what, /* @__PURE__ */ new WeakSet(), strictPrototypeKeys, allowUndefined);
   return cloned;
 }
+function isPlainNativePromise(value) {
+  if (!isPromise(value)) return false;
+  try {
+    if (Object.getPrototypeOf(value) !== Promise.prototype) return false;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "string") return false;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor === void 0 || !Object.prototype.hasOwnProperty.call(descriptor, "value")) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function cloneSyntheticHostOptions(value, what = "host options") {
+  if (!plain2(value)) invalid(`${what} must be an object of plugin JSON options`);
+  const cloned = cloneJson(value, what, false, true);
+  if (!plain2(cloned)) invalid(`${what} must be an object of plugin JSON options`);
+  return cloned;
+}
 function validateSyntheticResponseHeaders(headers, where = "provider response.headers") {
   if (headers === void 0) return void 0;
   if (!plain2(headers) || Array.isArray(headers)) invalid(`${where} must be an object of HTTP header names to string values`);
@@ -25259,6 +25279,12 @@ function deepFreeze(value, seen = /* @__PURE__ */ new WeakSet()) {
   seen.add(value);
   for (const child of Object.values(value)) deepFreeze(child, seen);
   return Object.freeze(value);
+}
+function ownField(value, key, where) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}.${key} must be a data property, not a getter or setter`);
+  return descriptor.value;
 }
 function fixtureOptionsProblems(manifest, options) {
   const result = validate2(manifest.options, options);
@@ -25398,27 +25424,52 @@ var SyntheticRuntime = class {
     };
   }
   absorb(outcome) {
-    if (!plain2(outcome) || !plain2(outcome.state)) {
+    if (!plain2(outcome)) {
       this.providerErrors.push("adapter outcome has no provider state");
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.");
     }
     let state;
     let stateError;
     try {
-      const candidate = cloneJson(outcome.state, "provider state");
+      const stateDescriptor = Object.getOwnPropertyDescriptor(outcome, "state");
+      if (stateDescriptor === void 0 || !Object.prototype.hasOwnProperty.call(stateDescriptor, "value")) {
+        throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.");
+      }
+      const rawState = stateDescriptor.value;
+      if (!plain2(rawState)) throw new Error("UNAVAILABLE: the synthetic provider adapter returned an invalid state object. Next step: return the mutated plain state object with every adapter outcome.");
+      const candidate = cloneJson(rawState, "provider state");
       checkNoRealCredentials(candidate, "provider state");
       state = candidate;
     } catch (error2) {
       stateError = error2;
+      this.providerErrors.push("adapter outcome has no usable provider state");
     }
     if (state !== void 0) this.state = state;
     const active = this.active();
-    for (const effect of outcome.effects ?? []) {
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(outcome, "effects");
+    let effectItems = [];
+    if (effectsDescriptor !== void 0) {
+      if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, "value")) {
+        if (stateError === void 0) stateError = new Error("SYNTHETIC_FIXTURE_INVALID: provider effects must be a data property, not a getter or setter");
+      } else if (effectsDescriptor.value !== void 0) {
+        if (!Array.isArray(effectsDescriptor.value)) {
+          if (stateError === void 0) stateError = new Error("SYNTHETIC_FIXTURE_INVALID: provider effects must be an array");
+        } else effectItems = effectsDescriptor.value;
+      }
+    }
+    for (const rawEffect of effectItems) {
+      if (!plain2(rawEffect)) continue;
+      const effect = rawEffect;
+      const operation = ownField(effect, "operation", "provider effect");
+      const target = ownField(effect, "target", "provider effect");
+      const account = ownField(effect, "account", "provider effect");
+      const detail2 = ownField(effect, "detail", "provider effect");
+      const method = ownField(effect, "method", "provider effect");
       const normalized = normalizeSyntheticEffect(
-        { operation: effect.operation, target: effect.target, ...effect.account === void 0 ? {} : { account: effect.account }, detail: effect.detail },
+        { operation, target, ...account === void 0 ? {} : { account }, ...detail2 === void 0 ? {} : { detail: detail2 } },
         { method: active.method, account: active.account, accounts: this.accounts, where: "provider effect" }
       );
-      this.effects.push({ ...normalized, ...active.method === void 0 && effect.method === void 0 ? {} : { method: active.method ?? effect.method } });
+      this.effects.push({ ...normalized, ...active.method === void 0 && method === void 0 ? {} : { method: active.method ?? method } });
     }
     if (outcome.uncertainFired === true) this.uncertainArmed = void 0;
     if (stateError !== void 0) throw stateError;
@@ -25491,7 +25542,11 @@ var SyntheticRuntime = class {
       return { ok: true };
     }
     try {
-      const outcome = await this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") }, this.callContext());
+      const returned = this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") }, this.callContext());
+      let outcome;
+      if (isPlainNativePromise(returned)) outcome = await returned;
+      else if (isPromise(returned)) throw new Error("SYNTHETIC_FIXTURE_INVALID: adapter bridge returned a customized Promise; use a plain native Promise");
+      else outcome = returned;
       this.absorb(outcome);
       const output = outcome.output === void 0 ? void 0 : cloneJson(outcome.output, "provider output");
       record3.ok = true;
@@ -25571,7 +25626,10 @@ ${body}`;
     }
     let outcome;
     try {
-      outcome = await this.bridge.fetch(request, this.callContext(account));
+      const returned = this.bridge.fetch(request, this.callContext(account));
+      if (isPlainNativePromise(returned)) outcome = await returned;
+      else if (isPromise(returned)) throw new Error("SYNTHETIC_FIXTURE_INVALID: adapter bridge returned a customized Promise; use a plain native Promise");
+      else outcome = returned;
     } catch (error2) {
       return fail2(error2);
     }
@@ -25648,9 +25706,14 @@ ${body}`;
     else {
       try {
         const returned = this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe });
-        const raw = isPromise(returned) ? await returned : returned;
-        decision = raw === "approve" || raw === "deny" ? raw : "deny";
-        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned an invalid decision for ${ask.action}; treated as deny`);
+        if (isPromise(returned) && !isPlainNativePromise(returned)) {
+          decision = "deny";
+          this.providerErrors.push(`answerAsk returned a customized Promise for ${ask.action}; treated as deny`);
+        } else {
+          const raw = isPlainNativePromise(returned) ? await returned : returned;
+          decision = raw === "approve" || raw === "deny" ? raw : "deny";
+          if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned an invalid decision for ${ask.action}; treated as deny`);
+        }
       } catch {
         decision = "deny";
         this.providerErrors.push(`answerAsk threw for ${ask.action}; treated as deny`);
@@ -25726,6 +25789,14 @@ var PSYCHOSCRIPT_CONFINEMENT = Object.freeze({
 });
 
 // src/internal/host/index.ts
+function ownHostOptions(raw) {
+  const descriptor = Object.getOwnPropertyDescriptor(raw, "options");
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    throw new Error("SYNTHETIC_FIXTURE_INVALID: host options must be a data property, not a getter or setter");
+  }
+  return descriptor.value;
+}
 var HOST_DENIALS = /* @__PURE__ */ new Set(["Permission.BlockedError", "Permission.DeclinedError", "Permission.CorrectedError"]);
 function reportedCode(error2) {
   if (typeof error2 !== "object" || error2 === null) return void 0;
@@ -25824,6 +25895,13 @@ function toolOf(registration, namespace) {
 async function createHostCore(options, synthetic) {
   const providerRefusals = [];
   const restoredEnv = /* @__PURE__ */ new Map();
+  let safeHostOptions;
+  try {
+    const hostOptions = ownHostOptions(options);
+    if (hostOptions !== void 0) safeHostOptions = cloneSyntheticHostOptions(hostOptions);
+  } catch (error2) {
+    return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
+  }
   if (synthetic !== void 0) {
     for (const account of synthetic.accounts) {
       if (account.credential === void 0 || account.profile === void 0) continue;
@@ -25870,7 +25948,7 @@ async function createHostCore(options, synthetic) {
     return emptyRun(options, entry, failure5);
   };
   if (synthetic !== void 0 && options.manifest !== void 0) {
-    const effective = { ...synthetic.options, ...options.options ?? {} };
+    const effective = { ...synthetic.options, ...safeHostOptions ?? {} };
     if (options.manifest.accounts !== void 0 && synthetic.accounts.length > 0) {
       effective["accounts"] = Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]));
     }
@@ -25903,7 +25981,7 @@ async function createHostCore(options, synthetic) {
   const calls = [];
   let setupError;
   let setupDone = false;
-  let pluginOptions = { ...synthetic?.options ?? {}, ...options.options ?? {} };
+  let pluginOptions = { ...synthetic?.options ?? {}, ...safeHostOptions ?? {} };
   if (synthetic !== void 0 && synthetic.accounts.length > 0 && options.manifest?.accounts !== void 0) {
     pluginOptions = {
       ...pluginOptions,
