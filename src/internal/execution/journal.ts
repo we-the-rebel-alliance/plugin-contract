@@ -1263,49 +1263,65 @@ function scanIntentStringEnd(text: string, start: number, limit = text.length): 
   return undefined
 }
 
+interface SkippedIntentValue {
+  readonly end: number
+  readonly complete: boolean
+}
+
 /** Skip one JSON value tolerantly, without recursion, finite-number limits or valid-string requirements; used only to find surviving identities. */
-function skipIntentValue(text: string, start: number): number {
+function skipIntentValue(text: string, start: number): SkippedIntentValue {
   let index = skipIntentWhitespace(text, start)
-  if (index >= text.length) return index
+  if (index >= text.length) return { end: index, complete: false }
   const first = text[index]!
-  if (first === '"') return scanIntentStringEnd(text, index) ?? text.length
+  if (first === '"') {
+    const stringEnd = scanIntentStringEnd(text, index)
+    return stringEnd === undefined ? { end: text.length, complete: false } : { end: stringEnd, complete: true }
+  }
   if (first === "{" || first === "[") {
     let depth = 0
     while (index < text.length) {
       const char = text[index]!
       if (char === '"') {
         const stringEnd = scanIntentStringEnd(text, index)
-        if (stringEnd === undefined) return text.length
+        if (stringEnd === undefined) return { end: text.length, complete: false }
         index = stringEnd
         continue
       }
       if (char === "{" || char === "[") depth += 1
       else if (char === "}" || char === "]") {
         depth -= 1
-        if (depth === 0) return index + 1
+        if (depth === 0) return { end: index + 1, complete: true }
       }
       index += 1
     }
-    return text.length
+    return { end: text.length, complete: false }
   }
   while (index < text.length) {
     const char = text[index]!
-    if (char === "," || char === "}") break
+    if (char === "," || char === "}" || /\s/.test(char)) break
     index += 1
   }
-  return index
+  return { end: index, complete: true }
+}
+
+interface RootIntentScan {
+  readonly ids: readonly string[]
+  readonly traversable: boolean
 }
 
 /**
  * Extract decoded root-level `operation_id` string values from durable intent text without requiring any other field,
  * number, tail byte or nesting depth to be valid JSON. It follows root member syntax iteratively and skips nested
  * non-identity values without scanning their keys, so malformed non-identity data cannot hide a surviving identity.
+ * `traversable` is true only when root member structure was followed end to end; the raw fallback is therefore never
+ * applied to readable JSON with unrelated nested metadata.
  */
-function rootOperationIdsTolerant(text: string): string[] {
+function rootOperationIdsTolerant(text: string): RootIntentScan {
   const ids: string[] = []
   let index = skipIntentWhitespace(text, 0)
-  if (text[index] !== "{") return ids
+  if (text[index] !== "{") return { ids, traversable: false }
   index += 1
+  let traversable = false
   while (index < text.length) {
     index = skipIntentWhitespace(text, index)
     if (index >= text.length || text[index] === "}") break
@@ -1321,22 +1337,35 @@ function rootOperationIdsTolerant(text: string): string[] {
         ids.push(held.value)
         index = held.end
       } else {
-        index = skipIntentValue(text, index)
+        const skipped = skipIntentValue(text, index)
+        index = skipped.end
+        if (!skipped.complete) break
       }
     } else {
-      index = skipIntentValue(text, index)
+      const skipped = skipIntentValue(text, index)
+      index = skipped.end
+      if (!skipped.complete) break
     }
     index = skipIntentWhitespace(text, index)
     if (text[index] === ",") {
       index += 1
+      const next = skipIntentWhitespace(text, index)
+      if (next >= text.length || text[next] === "}") break
       continue
     }
-    if (text[index] === "}") break
+    if (text[index] === "}") {
+      index += 1
+      traversable = true
+      break
+    }
+    if (index >= text.length) {
+      traversable = true
+      break
+    }
     break
   }
-  return ids
+  return { ids, traversable }
 }
-
 
 /**
  * Canonical SQL representation of a direct intent object: the exact sorted key order and compact JSON that
@@ -2300,9 +2329,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             for (const row of suspectRows) {
               if (row.intent_json === null) continue
               const recovered = rootOperationIdsTolerant(row.intent_json)
+              const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held))
               const matches =
-                recovered.some((held) => expectedOperationIds.has(held)) ||
-                (!recovered.some((held) => expectedOperationIds.has(held)) && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
+                recoveredMatch ||
+                (!recovered.traversable && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
               if (matches) candidateMap.set(row.plan_id, row)
             }
           }

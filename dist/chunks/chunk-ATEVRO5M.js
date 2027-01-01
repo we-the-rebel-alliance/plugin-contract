@@ -1415,40 +1415,44 @@ function scanIntentStringEnd(text, start, limit = text.length) {
 }
 function skipIntentValue(text, start) {
   let index = skipIntentWhitespace(text, start);
-  if (index >= text.length) return index;
+  if (index >= text.length) return { end: index, complete: false };
   const first = text[index];
-  if (first === '"') return scanIntentStringEnd(text, index) ?? text.length;
+  if (first === '"') {
+    const stringEnd = scanIntentStringEnd(text, index);
+    return stringEnd === void 0 ? { end: text.length, complete: false } : { end: stringEnd, complete: true };
+  }
   if (first === "{" || first === "[") {
     let depth = 0;
     while (index < text.length) {
       const char = text[index];
       if (char === '"') {
         const stringEnd = scanIntentStringEnd(text, index);
-        if (stringEnd === void 0) return text.length;
+        if (stringEnd === void 0) return { end: text.length, complete: false };
         index = stringEnd;
         continue;
       }
       if (char === "{" || char === "[") depth += 1;
       else if (char === "}" || char === "]") {
         depth -= 1;
-        if (depth === 0) return index + 1;
+        if (depth === 0) return { end: index + 1, complete: true };
       }
       index += 1;
     }
-    return text.length;
+    return { end: text.length, complete: false };
   }
   while (index < text.length) {
     const char = text[index];
-    if (char === "," || char === "}") break;
+    if (char === "," || char === "}" || /\s/.test(char)) break;
     index += 1;
   }
-  return index;
+  return { end: index, complete: true };
 }
 function rootOperationIdsTolerant(text) {
   const ids = [];
   let index = skipIntentWhitespace(text, 0);
-  if (text[index] !== "{") return ids;
+  if (text[index] !== "{") return { ids, traversable: false };
   index += 1;
+  let traversable = false;
   while (index < text.length) {
     index = skipIntentWhitespace(text, index);
     if (index >= text.length || text[index] === "}") break;
@@ -1464,20 +1468,34 @@ function rootOperationIdsTolerant(text) {
         ids.push(held.value);
         index = held.end;
       } else {
-        index = skipIntentValue(text, index);
+        const skipped = skipIntentValue(text, index);
+        index = skipped.end;
+        if (!skipped.complete) break;
       }
     } else {
-      index = skipIntentValue(text, index);
+      const skipped = skipIntentValue(text, index);
+      index = skipped.end;
+      if (!skipped.complete) break;
     }
     index = skipIntentWhitespace(text, index);
     if (text[index] === ",") {
       index += 1;
+      const next = skipIntentWhitespace(text, index);
+      if (next >= text.length || text[next] === "}") break;
       continue;
     }
-    if (text[index] === "}") break;
+    if (text[index] === "}") {
+      index += 1;
+      traversable = true;
+      break;
+    }
+    if (index >= text.length) {
+      traversable = true;
+      break;
+    }
     break;
   }
-  return ids;
+  return { ids, traversable };
 }
 var DIRECT_INTENT_CANONICAL_SQL = `json_object(
   'action', json_extract(intent_json, '$.action'),
@@ -2389,7 +2407,8 @@ function openExecutionJournal(options) {
             for (const row of suspectRows) {
               if (row.intent_json === null) continue;
               const recovered = rootOperationIdsTolerant(row.intent_json);
-              const matches = recovered.some((held) => expectedOperationIds.has(held)) || !recovered.some((held) => expectedOperationIds.has(held)) && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
+              const matches = recoveredMatch || !recovered.traversable && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
               if (matches) candidateMap.set(row.plan_id, row);
             }
           }

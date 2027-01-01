@@ -3738,4 +3738,124 @@ describe("canonical suspect fallback and single normalised output privacy", () =
       }
     })
   })
+
+  test("nested metadata operation_id in readable suspect rows does not block independent replay or fresh dispatch", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: schema }
+      })
+      const hash = manifestHash(own)
+      const now = 1_800_000_000_000
+      const bindingOf = (operationId: string) => ({
+        authoritySource: "plugin-local" as const,
+        operationId,
+        package: "demo",
+        plugin: "demo",
+        manifest: hash,
+        previewMethod: "direct_write",
+        commitMethod: "direct_write",
+        capability: "demo.direct_write",
+        consumer: "build",
+        account: "default",
+        principal: null,
+        effects: ["irreversible"] as const,
+      })
+      const forms = [false, true].map((current) => ({
+        current,
+        label: current ? "current" : "legacy",
+        keyA: `nested-replay-target-${current ? "current" : "legacy"}-key-101`,
+        keyB: `nested-object-holder-${current ? "current" : "legacy"}-key-102`,
+        keyC: `nested-array-holder-${current ? "current" : "legacy"}-key-103`,
+        freshKey: `nested-fresh-target-${current ? "current" : "legacy"}-key-104`,
+      }))
+      const storedOperation = (key: string, current: boolean): string =>
+        current ? `direct-op:local:${digestValue({ domain: "plugin-local", key })}` : key
+      const oldJournal = openExecutionJournal({ path, now: () => now })
+      try {
+        for (const form of forms) {
+          for (const [key, result] of [
+            [form.keyA, { ok: true, which: `replay-${form.label}` }],
+            [form.keyB, { ok: true, which: "holder-object" }],
+            [form.keyC, { ok: true, which: "holder-array" }],
+          ] as const) {
+            const operation = storedOperation(key, form.current)
+            const begun = oldJournal.beginDirect({ ...bindingOf(operation), input: { operation_id: key, target: "button" } })
+            assert.ok(begun.ok && begun.kind === "executing")
+            if (!begun.ok || begun.kind !== "executing") return
+            assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+            assert.equal(oldJournal.complete(begun.claim, result).ok, true)
+          }
+        }
+      } finally {
+        oldJournal.close()
+      }
+      const db = new DatabaseSync(path)
+      try {
+        for (const form of forms) {
+          const holderB = storedOperation(form.keyB, form.current)
+          const rowB = db.prepare("SELECT plan_id, intent_json FROM executions WHERE operation_id = ?").get(holderB) as { readonly plan_id: string; readonly intent_json: string }
+          const targetA = JSON.stringify(storedOperation(form.keyA, form.current))
+          const nestedObject = `${rowB.intent_json.slice(0, -1)},"metadata":{"operation_id":${targetA}}}`
+          db.prepare("UPDATE executions SET intent_json = ? WHERE plan_id = ?").run(nestedObject, rowB.plan_id)
+
+          const holderC = storedOperation(form.keyC, form.current)
+          const rowC = db.prepare("SELECT plan_id, intent_json FROM executions WHERE operation_id = ?").get(holderC) as { readonly plan_id: string; readonly intent_json: string }
+          const targetFresh = JSON.stringify(storedOperation(form.freshKey, form.current))
+          const nestedArray = `${rowC.intent_json.slice(0, -1)},"metadata":[{"operation_id":${targetFresh}}]}`
+          db.prepare("UPDATE executions SET intent_json = ? WHERE plan_id = ?").run(nestedArray, rowC.plan_id)
+        }
+      } finally {
+        db.close()
+      }
+
+      const journal = openExecutionJournal({ path, now: () => now })
+      let dispatches = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: schema, output: OBJECT, run: async () => ((dispatches += 1), { ok: true, fresh: true }) }),
+        { execution: { journal } },
+      )
+      const call = (key: string) => h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context())
+      try {
+        let expectedDispatches = 0
+        for (const form of forms) {
+          assert.deepEqual((await call(form.keyA)).output, { ok: true, which: `replay-${form.label}` })
+          assert.equal(dispatches, expectedDispatches, "independent readable success replayed despite nested metadata")
+          await assert.rejects(
+            call(form.keyB),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PLAN_USED/.test(error.message) &&
+              !error.message.includes(form.keyB) &&
+              !error.message.includes("holder-object"),
+          )
+          assert.equal(dispatches, expectedDispatches, "the row's own damaged identity is still refused, not replayed")
+          assert.deepEqual((await call(form.freshKey)).output, { ok: true, fresh: true })
+          expectedDispatches += 1
+          assert.equal(dispatches, expectedDispatches, "fresh invocation dispatches exactly once per independent form")
+        }
+        const checked = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = checked.prepare("SELECT state, result_json FROM executions ORDER BY created_at").all() as { readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, forms.length * 3 + forms.length)
+          assert.equal(rows.filter((row) => row.result_json?.includes("fresh") ?? false).length, forms.length)
+        } finally {
+          checked.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
 })
