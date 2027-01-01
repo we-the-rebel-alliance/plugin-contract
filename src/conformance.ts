@@ -29,7 +29,7 @@ import { actionFindings } from "./internal/conformance/actions.ts"
 import { declarationFindings, optionsFindings } from "./internal/conformance/declaration.ts"
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
-import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
+import { bareHostAliasPolicy, hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
 import { detectLazyDistEntry, lazyStubFindings } from "./internal/conformance/lazy.ts"
 import { error, isOk, recordUnproven, warning, type ConformanceReport, type EvidenceOptions, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { ARCHIVE_DIGEST_PATTERN, EvidenceCollector, recordUnprovenEvidence } from "./internal/conformance/evidence.ts"
@@ -370,6 +370,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
     evidence.record({ check: "T1.entry", path: entryProblem.path ?? "conformance", probe: "entry", status: "failed", cause: "failed-check", reason: entryProblem.message })
   } else {
     const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
+    const barePolicy = fixtureValue === undefined ? bareHostAliasPolicy(manifest, aliases) : undefined
     if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
       findings.push(...(await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest)))
       checks.add("T1.lazy-stub")
@@ -400,7 +401,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
           readonly checks: readonly string[]
         } | undefined
         const spec = fixtureValue === undefined ? undefined : syntheticFixtureSpec(fixtureValue)
-        const hostAliases = fixtureValue !== undefined ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases
+        const hostAliases = fixtureValue !== undefined ? (spec?.accounts ?? []).map((entry) => entry.alias) : (barePolicy?.aliases ?? aliases)
         const hostInputs = fixtureValue !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (fixture?.rpc?.inputs ?? {})
         const inspection = await inspectHost(directory, manifest, host, {
           ...(aliases.length === 0 ? {} : { accounts: aliases }),
@@ -443,8 +444,8 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
             const hostProfiles =
               fixtureValue !== undefined
                 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}]))
-                : Object.fromEntries(hostAliases.map((alias) => [alias, {}]))
-            const hostPluginOptions = { access: "all", ...(hostAliases.length === 0 ? {} : { accounts: hostProfiles }) }
+                : barePolicy?.accounts
+            const hostPluginOptions = { access: "all", ...(hostProfiles === undefined || hostAliases.length === 0 ? {} : { accounts: hostProfiles }) }
             const replay = await replayEventCursors(
               manifest,
               capturedCursors.captured,

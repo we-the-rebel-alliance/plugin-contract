@@ -3423,6 +3423,95 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     }
   })
 
+  test("compiled bare alias compatibility and host profile replacement stay unproven and validate before setup", { skip: skipHost, timeout: 120_000 }, async () => {
+    const compiledKit = (await import(pathToFileURL(join(root, "dist", "kit.js")).href)) as typeof import("../src/kit.ts")
+    const compiledConformance = (await import(pathToFileURL(join(root, "dist", "conformance.js")).href)) as typeof import("../src/conformance.ts")
+    const directory = copyOf(providerDirectory)
+    const packageFile = join(directory, "package.json")
+    const entry = join(directory, "index.js")
+    const aliasMarker = join(directory, "aliases.marker")
+    const loadedMarker = join(directory, "loaded.marker")
+    const setupMarker = join(directory, "setup.marker")
+    const installed = JSON.parse(readFileSync(packageFile, "utf8")) as { capabilities: Manifest }
+    const original = readFileSync(entry, "utf8")
+    const hook = "    assertHost(context, manifest)\n"
+    assert.ok(original.includes(hook))
+    const instrumented = `import { appendFileSync } from "node:fs"\nimport { writeFileSync as mark } from "node:fs"\nmark(${JSON.stringify(loadedMarker)}, "loaded")\n${original
+      .replace(hook, `    mark(${JSON.stringify(setupMarker)}, "setup")\n    appendFileSync(${JSON.stringify(aliasMarker)}, JSON.stringify({ phase: "setup", aliases: Object.keys(context.options?.accounts ?? {}).sort() }) + "\\n")\n${hook}`)
+      .replace("return page(call.account, input)", `appendFileSync(${JSON.stringify(aliasMarker)}, JSON.stringify({ phase: "feed", feed: call.account, resumed: typeof input.cursor === "string" }) + "\\n");return page(call.account, input)`)}`
+    writeFileSync(entry, instrumented)
+    const accountSchema = (installed.capabilities.options as unknown as { properties: { accounts: { additionalProperties: { required?: string[] } } } }).properties.accounts.additionalProperties
+    const errorsOf = (findings: readonly { id: string; level: string }[]): string[] => findings.filter((finding) => finding.level === "error").map((finding) => finding.id)
+    const invalidErrors = (ids: readonly string[]): string[] => ids.filter((id) => ["T1.load", "T1.manifest", "T1.accounts", "T1.cursor-persistence"].includes(id))
+
+    delete accountSchema.required
+    writeFileSync(packageFile, JSON.stringify(installed, null, 2))
+    rmSync(aliasMarker, { force: true })
+    const bareReport = await compiledConformance.runConformance(directory)
+    assert.equal(bareReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level !== "error"), true, "bare provider probing records the unproven fixture warning")
+    assert.deepEqual(invalidErrors(errorsOf(bareReport.findings)), [])
+    const bareEvents = readFileSync(aliasMarker, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { phase: string; aliases?: string[]; resumed?: boolean })
+    const bareSetups = bareEvents.filter((event) => event.phase === "setup")
+    assert.ok(bareSetups.length >= 2, "bare startup and cursor restart both run")
+    for (const event of bareSetups) assert.deepEqual(event.aliases, ["personal", "work"], "schema-valid bare aliases stay present in the host during both phases")
+    assert.ok(bareEvents.some((event) => event.phase === "feed" && event.resumed === true), "bare cursor restart replays a resumed feed")
+
+    accountSchema.required = ["region"]
+    writeFileSync(packageFile, JSON.stringify(installed, null, 2))
+    rmSync(aliasMarker, { force: true })
+    const requiredReport = await compiledConformance.runConformance(directory)
+    assert.equal(requiredReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level !== "error"), true)
+    assert.deepEqual(invalidErrors(errorsOf(requiredReport.findings)), [])
+    assert.ok(requiredReport.unproven?.some((entry) => entry.id === "T1.accounts" && entry.probe === "profiles" && entry.cause === "unconfigured-options"))
+    assert.equal(requiredReport.evidence?.some((entry) => entry.check === "T1.accounts" && entry.probe === "profiles" && entry.status === "measured"), false)
+    const requiredEvents = readFileSync(aliasMarker, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { phase: string; aliases?: string[]; resumed?: boolean })
+    const requiredSetups = requiredEvents.filter((event) => event.phase === "setup")
+    assert.ok(requiredSetups.length >= 2, "required-profile startup and cursor restart both run")
+    for (const event of requiredSetups) assert.deepEqual(event.aliases, [], "unavailable bare profiles omit accounts in startup and restart")
+    assert.ok(requiredEvents.some((event) => event.phase === "feed" && event.resumed === true), "required-profile cursor restart replays a resumed feed")
+
+    const fixtureAccounts = [
+      { alias: "work", profile: { region: "north" } },
+      { alias: "personal", profile: { region: "south" } },
+    ]
+    const validFixture = compiledKit.syntheticProviderFixture({ plugin: "fixture", accounts: fixtureAccounts as never })
+    for (const hint of ["current", "omitted", "stale"] as const) {
+      for (const field of ["valid", "extra", "type", "missing", "sibling", "unlisted"] as const) {
+        for (const marker of [loadedMarker, setupMarker]) rmSync(marker, { force: true })
+        writeFileSync(packageFile, JSON.stringify(installed, null, 2))
+        const hintManifest = structuredClone(installed.capabilities) as unknown as { options: { properties: { accounts: { additionalProperties: unknown } } } }
+        if (hint === "stale") hintManifest.options.properties.accounts.additionalProperties = { type: "object", additionalProperties: true }
+        const profiles: Record<string, Record<string, unknown>> = Object.fromEntries(fixtureAccounts.map((account) => [account.alias, { ...account.profile }]))
+        if (field === "extra") profiles["work"]!["invalid"] = true
+        if (field === "type") profiles["work"]!["region"] = 3
+        if (field === "missing") delete profiles["work"]!["region"]
+        if (field === "sibling") profiles["personal"]!["region"] = false
+        if (field === "unlisted") profiles["other"] = { undeclared: true }
+        const run = await compiledKit.createHost({
+          version: "2.6.7",
+          directory,
+          pluginId: "fixture",
+          fixture: validFixture,
+          ...(hint === "omitted" ? {} : { manifest: hint === "stale" ? (hintManifest as unknown as Manifest) : installed.capabilities }),
+          options: { accounts: profiles },
+        })
+        try {
+          if (field === "valid") {
+            assert.equal(run.failure, undefined, `${hint}/${field}: ${run.failure ?? ""}`)
+            assert.equal(existsSync(loadedMarker), true, `${hint}/${field}: plugin imported`)
+            assert.equal(existsSync(setupMarker), true, `${hint}/${field}: setup started`)
+          } else {
+            assert.match(run.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities\.options/, `${hint}/${field}: invalid host profile rejected`)
+            assert.equal(existsSync(loadedMarker), false, `${hint}/${field}: plugin never imported`)
+            assert.equal(existsSync(setupMarker), false, `${hint}/${field}: setup never started`)
+          }
+        } finally {
+          await run.close()
+        }
+      }
+    }
+  })
+
   test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const fixture = providerFixture({ mutatingListFiles: true })

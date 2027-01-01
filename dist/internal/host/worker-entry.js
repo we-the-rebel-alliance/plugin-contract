@@ -25953,8 +25953,7 @@ async function createHostCore(options, synthetic) {
     const installed = installedManifestForHostOptions(options);
     if (!installed.ok) return emptyRun(options, void 0, installed.failure);
     installedManifest = installed.manifest;
-    const effective = effectivePluginOptions(synthetic, safeHostOptions, installedManifest);
-    const optionProblems2 = fixtureOptionsProblems(installedManifest, effective);
+    const optionProblems2 = installedOptionProblems(installedManifest, synthetic, safeHostOptions);
     if (optionProblems2.length > 0) {
       return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems2.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
     }
@@ -26505,6 +26504,13 @@ function effectivePluginOptions(spec, safeHostOptions, manifest) {
     effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
   }
   return effective;
+}
+function installedOptionProblems(manifest, spec, safeHostOptions) {
+  if (safeHostOptions !== void 0) {
+    const suppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
+    if (suppliedProblems.length > 0) return suppliedProblems;
+  }
+  return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest));
 }
 function emptyRun(options, entry, failure4) {
   return {

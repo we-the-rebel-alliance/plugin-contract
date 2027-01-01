@@ -4081,6 +4081,13 @@ function effectivePluginOptions(spec, safeHostOptions, manifest) {
   }
   return effective;
 }
+function installedOptionProblems(manifest, spec, safeHostOptions) {
+  if (safeHostOptions !== void 0) {
+    const suppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
+    if (suppliedProblems.length > 0) return suppliedProblems;
+  }
+  return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest));
+}
 function workerHostOptionsWithoutFixture(options) {
   const result = {};
   for (const key of Reflect.ownKeys(options)) {
@@ -4124,8 +4131,7 @@ async function createHost(options) {
     if (!installed.ok) return emptyRun(options, void 0, installed.failure);
     installedManifest = installed.manifest;
     const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
-    const effective = effectivePluginOptions(spec, safeHostOptions, installedManifest);
-    const optionProblems = fixtureOptionsProblems(installedManifest, effective);
+    const optionProblems = installedOptionProblems(installedManifest, spec, safeHostOptions);
     if (optionProblems.length > 0) {
       return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
     }
@@ -19353,13 +19359,22 @@ function isUnprovenPlanFailure(answer) {
   if (UNPROVEN_CODES2.has(answer.code)) return true;
   return answer.code === "PERMISSION_DENIED" && UNPROVEN_PLAN_OPTIONS_PATTERN.test(answer.message ?? "");
 }
+function bareHostAliasPolicy(manifest, aliases) {
+  if (aliases.length === 0) return { aliases: [], unavailable: false };
+  const accounts = Object.fromEntries(aliases.map((alias) => [alias, {}]));
+  const problems = fixtureOptionsProblems(manifest, { access: "all", accounts });
+  return problems.length === 0 ? { accounts, aliases, unavailable: false } : { aliases: [], unavailable: true };
+}
 async function inspectHost(directory, manifest, host, options = {}) {
   const fixtureOption = readSyntheticFixtureOption(options);
   const fixtureProblem = fixtureOption.problem !== void 0 ? error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." }) : syntheticFixtureProblem(manifest, fixtureOption.fixture);
   const fixture = fixtureOption.problem !== void 0 ? void 0 : fixtureOption.fixture;
   const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
-  const aliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
-  const profiles = fixture === void 0 ? void 0 : Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
+  const recordedAliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
+  const barePolicy = fixture === void 0 ? bareHostAliasPolicy(manifest, recordedAliases) : void 0;
+  const aliases = fixture !== void 0 ? recordedAliases : barePolicy?.aliases ?? [];
+  const profiles = fixture !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}])) : barePolicy?.accounts;
+  const bareProfilesUnavailable = fixture === void 0 && recordedAliases.length > 0 && barePolicy?.unavailable === true;
   const pluginOptions = { ...spec?.options ?? {}, access: "all", ...profiles === void 0 || aliases.length === 0 ? {} : { accounts: profiles } };
   const inputs = fixture !== void 0 ? spec?.inputs ?? {} : options.inputs ?? {};
   const dependency = providerDependency(manifest);
@@ -19370,6 +19385,12 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const preFindings = [];
   const supported = hostInRange(host);
   let missingFixtureRecorded = false;
+  if (bareProfilesUnavailable) {
+    const message = `${manifest.plugin.name} bare aliases ${recordedAliases.join(", ")} need schema-valid account profiles without a trusted syntheticProviderFixture; account and auth probes stay unproven`;
+    recordUnproven(unproven, { id: "T1.accounts", path: "capabilities.options.properties.accounts", probe: "profiles", cause: "unconfigured-options", reason: message });
+    preFindings.push(warning("T1.accounts", message, { path: "capabilities.options.properties.accounts", fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }));
+    evidence2?.record({ check: "T1.accounts", path: "capabilities.accounts", probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host });
+  }
   if (fixtureProblem !== void 0) {
     evidence2?.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureProblem.message, host });
     return { findings: [fixtureProblem] };
@@ -19382,7 +19403,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
     recordMissingFixtureEvidence(evidence2, manifest, host, missing.message);
     missingFixtureRecorded = true;
   }
-  if (manifest.accounts !== void 0 && aliases.length === 0) {
+  if (manifest.accounts !== void 0 && recordedAliases.length === 0) {
     const accountsError = error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
       path: "fixtures/conformance.json",
       fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test."
@@ -22127,6 +22148,7 @@ async function runConformance(pluginDir, options = {}) {
     evidence2.record({ check: "T1.entry", path: entryProblem.path ?? "conformance", probe: "entry", status: "failed", cause: "failed-check", reason: entryProblem.message });
   } else {
     const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
+    const barePolicy = fixtureValue === void 0 ? bareHostAliasPolicy(manifest, aliases) : void 0;
     if (effectiveEntry !== void 0 && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js")) {
       findings.push(...await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest));
       checks.add("T1.lazy-stub");
@@ -22149,7 +22171,7 @@ async function runConformance(pluginDir, options = {}) {
       for (const host of hosts) {
         let capturedCursors;
         const spec = fixtureValue === void 0 ? void 0 : syntheticFixtureSpec(fixtureValue);
-        const hostAliases = fixtureValue !== void 0 ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases;
+        const hostAliases = fixtureValue !== void 0 ? (spec?.accounts ?? []).map((entry) => entry.alias) : barePolicy?.aliases ?? aliases;
         const hostInputs = fixtureValue !== void 0 ? spec?.inputs ?? {} : fixture?.rpc?.inputs ?? {};
         const inspection = await inspectHost(directory, manifest, host, {
           ...aliases.length === 0 ? {} : { accounts: aliases },
@@ -22181,8 +22203,8 @@ async function runConformance(pluginDir, options = {}) {
           findings.push(...capturedCursors.findings);
           for (const check of capturedCursors.checks) checks.add(check);
           if (capturedCursors.captured.length > 0) {
-            const hostProfiles = fixtureValue !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}])) : Object.fromEntries(hostAliases.map((alias) => [alias, {}]));
-            const hostPluginOptions = { access: "all", ...hostAliases.length === 0 ? {} : { accounts: hostProfiles } };
+            const hostProfiles = fixtureValue !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}])) : barePolicy?.accounts;
+            const hostPluginOptions = { access: "all", ...hostProfiles === void 0 || hostAliases.length === 0 ? {} : { accounts: hostProfiles } };
             const replay = await replayEventCursors(
               manifest,
               capturedCursors.captured,

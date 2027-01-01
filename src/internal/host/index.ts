@@ -380,8 +380,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
     const installed = installedManifestForHostOptions(options)
     if (!installed.ok) return emptyRun(options, undefined, installed.failure)
     installedManifest = installed.manifest
-    const effective = effectivePluginOptions(synthetic, safeHostOptions, installedManifest)
-    const optionProblems = fixtureOptionsProblems(installedManifest, effective)
+    const optionProblems = installedOptionProblems(installedManifest, synthetic, safeHostOptions)
     if (optionProblems.length > 0) {
       return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`)
     }
@@ -1335,6 +1334,19 @@ function effectivePluginOptions(
   return effective
 }
 
+/** Validate supplied host options before fixture account profiles replace them, then validate the final effective options. */
+function installedOptionProblems(
+  manifest: Manifest,
+  spec: { readonly accounts?: readonly SyntheticAccountSpec[] | undefined; readonly options?: Readonly<Record<string, unknown>> | undefined } | undefined,
+  safeHostOptions: Record<string, unknown> | undefined,
+): string[] {
+  if (safeHostOptions !== undefined) {
+    const suppliedProblems = fixtureOptionsProblems(manifest, { ...(spec?.options ?? {}), ...safeHostOptions })
+    if (suppliedProblems.length > 0) return suppliedProblems
+  }
+  return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest))
+}
+
 function workerHostOptionsWithoutFixture(options: HostOptions): HostOptions {
   const result: Record<string, unknown> = {}
   for (const key of Reflect.ownKeys(options as object)) {
@@ -1383,8 +1395,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
     if (!installed.ok) return emptyRun(options, undefined, installed.failure)
     installedManifest = installed.manifest
     const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
-    const effective = effectivePluginOptions(spec, safeHostOptions, installedManifest)
-    const optionProblems = fixtureOptionsProblems(installedManifest, effective)
+    const optionProblems = installedOptionProblems(installedManifest, spec, safeHostOptions)
     if (optionProblems.length > 0) {
       return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`)
     }
