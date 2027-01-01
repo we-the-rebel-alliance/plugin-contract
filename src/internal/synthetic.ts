@@ -141,6 +141,14 @@ export interface SyntheticMcpCallRecord {
   ok: boolean
 }
 
+/** One OpenCode 2.6.7 MCP connection status, shaped as `ctx.mcp.list()` answers `entry.status`. */
+export type SyntheticMcpStatus =
+  | { readonly status: "connected" }
+  | { readonly status: "pending" }
+  | { readonly status: "disabled" }
+  | { readonly status: "failed"; readonly error: string }
+  | { readonly status: "needs_auth"; readonly error: string }
+
 export interface SyntheticProviderContext {
   /** Mutable in-memory provider state, cloned for this adapter invocation and returned to the isolated worker. */
   readonly state: Record<string, unknown>
@@ -155,6 +163,12 @@ export interface SyntheticProviderFixtureSpec {
   /** The plugin's manifest name (`capabilities.plugin.name`). */
   readonly plugin: string
   readonly accounts?: readonly SyntheticAccountSpec[] | undefined
+  /**
+   * Plugin-specific non-secret JSON options passed as `ctx.options` in T1 host runs. The fixture refuses authority
+   * fields (`access`, `accounts`, `allowUntestedHost`), execution fields and prototype keys; real credentials are
+   * refused like every other fixture value.
+   */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
   /** Initial in-memory provider state; must be JSON-serializable. */
   readonly state?: Readonly<Record<string, unknown>> | undefined
   /** Valid method inputs for the synthetic probes, keyed by method name. */
@@ -170,6 +184,11 @@ export interface SyntheticProviderFixtureSpec {
     | undefined
   /** Controlled mock MCP backend: vendor tools and their in-memory dispatch. */
   readonly mcp?: SyntheticMcpBackend | undefined
+  /**
+   * Controlled `ctx.mcp.list()` connection status per configured server name, using the OpenCode 2.6.7 status union.
+   * A configured server with no entry reports `{ status: "connected" }`.
+   */
+  readonly mcpStatus?: Readonly<Record<string, SyntheticMcpStatus>> | undefined
   /** The fake person's answer to an OpenCode permission ask, per probe. */
   readonly answerAsk?: SyntheticAskHandler | undefined
   /** Optional declared uncertain-path focus; every mutation's uncertain path is measured regardless. */
@@ -180,9 +199,11 @@ export interface SyntheticProviderFixture {
   readonly kind: "synthetic-provider-fixture"
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly state: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly uncertain?: { readonly method: string } | undefined
 }
 
@@ -190,8 +211,10 @@ export interface SyntheticProviderFixture {
 export interface SyntheticRuntimeView {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly state: Record<string, unknown>
   readonly effects: readonly SyntheticEffect[]
   readonly requests: readonly SyntheticRequestRecord[]
@@ -213,9 +236,11 @@ export interface SyntheticRuntimeView {
 export interface SyntheticSerializedFixture {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly state: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly uncertain?: { readonly method: string } | undefined
   readonly mcpTools: readonly SyntheticMcpTool[]
   readonly hasFetch: boolean
@@ -277,6 +302,73 @@ function cloneJson<T>(value: T, what: string): T {
     if (error instanceof Error && error.message.startsWith("SYNTHETIC_FIXTURE_INVALID:")) throw error
     invalid(`${what} must be JSON-serializable`)
   }
+}
+
+const RESERVED_OPTION_KEYS = new Set(["access", "accounts", "allowUntestedHost", "execution"])
+const DANGEROUS_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+/** Validate strict JSON data: finite numbers, no cycles, no dangerous prototype keys and no dropped values. */
+function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>()): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`)
+    return
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) invalid(`${where} must not contain a cycle`)
+    seen.add(value)
+    value.forEach((item, index) => validateJsonData(item, `${where}[${index}]`, seen))
+    seen.delete(value)
+    return
+  }
+  if (!plain(value)) invalid(`${where} must contain only JSON values`)
+  if (seen.has(value)) invalid(`${where} must not contain a cycle`)
+  seen.add(value)
+  for (const [key, item] of Object.entries(value)) {
+    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain the prototype key ${JSON.stringify(key)}`)
+    validateJsonData(item, `${where}.${key}`, seen)
+  }
+  seen.delete(value)
+}
+
+function checkOptions(value: unknown): Record<string, unknown> {
+  if (!plain(value)) invalid("options must be an object of plugin-specific JSON options")
+  validateJsonData(value, "options")
+  for (const key of Object.keys(value)) {
+    if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`)
+  }
+  const options = cloneJson(value, "options")
+  checkNoRealCredentials(options, "options")
+  return deepFreeze(options)
+}
+
+function checkMcpStatus(value: unknown): Record<string, SyntheticMcpStatus> {
+  if (!plain(value)) invalid("mcpStatus must be a map of server name to MCP status")
+  validateJsonData(value, "mcpStatus")
+  const statuses: Record<string, SyntheticMcpStatus> = {}
+  for (const [name, raw] of Object.entries(value)) {
+    if (name.trim() === "" || /[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names")
+    if (!plain(raw)) invalid(`mcpStatus.${name} must be an object with status`)
+    const keys = Object.keys(raw)
+    const status = raw["status"]
+    if (status === "connected" || status === "pending" || status === "disabled") {
+      if (keys.length !== 1) invalid(`mcpStatus.${name} with status ${status} must not carry other fields`)
+      statuses[name] = { status }
+      continue
+    }
+    if (status === "failed" || status === "needs_auth") {
+      const error = raw["error"]
+      if (keys.length !== 2 || !keys.includes("error")) invalid(`mcpStatus.${name} with status ${status} must carry only status and error`)
+      if (typeof error !== "string" || error.trim() === "" || error.length > 300 || /[\x00-\x1f\x7f]/.test(error)) {
+        invalid(`mcpStatus.${name}.error must be one non-empty line of at most 300 characters`)
+      }
+      statuses[name] = { status, error }
+      continue
+    }
+    invalid(`mcpStatus.${name}.status must be connected, pending, disabled, failed or needs_auth`)
+  }
+  checkNoRealCredentials(statuses, "mcpStatus")
+  return deepFreeze(statuses)
 }
 
 function checkSyntheticCredential(value: unknown, where: string): string | undefined {
@@ -415,6 +507,8 @@ export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): Sy
       ...(credential === undefined ? {} : { credential }),
     })
   }
+  const options = spec.options === undefined ? deepFreeze({}) : checkOptions(spec.options)
+  const mcpStatus = spec.mcpStatus === undefined ? deepFreeze({}) : checkMcpStatus(spec.mcpStatus)
   const rawState = spec.state ?? {}
   if (!plain(rawState)) invalid("state must be an object")
   const state = cloneJson(rawState, "state")
@@ -474,9 +568,11 @@ export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): Sy
   const canonical: SyntheticProviderFixtureSpec = {
     plugin: spec.plugin,
     accounts,
+    options,
     state,
     inputs,
     expectedEffects,
+    mcpStatus,
     ...(spec.fetch === undefined ? {} : { fetch: spec.fetch }),
     ...(mcp === undefined ? {} : { mcp }),
     ...(spec.answerAsk === undefined ? {} : { answerAsk: spec.answerAsk }),
@@ -486,9 +582,11 @@ export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): Sy
     kind: "synthetic-provider-fixture",
     plugin: spec.plugin,
     accounts: deepFreeze(accounts),
+    options,
     state: deepFreeze(cloneJson(state, "state")),
     inputs: deepFreeze(cloneJson(inputs, "inputs")),
     expectedEffects: deepFreeze(cloneJson(expectedEffects, "expectedEffects")),
+    mcpStatus,
     ...(uncertain === undefined ? {} : { uncertain }),
   })
   trusted.set(fixture, canonical)
@@ -512,9 +610,11 @@ export function serializeSyntheticFixture(fixture: SyntheticProviderFixture): { 
   const serialized: SyntheticSerializedFixture = {
     plugin: spec.plugin,
     accounts: cloneJson(spec.accounts ?? [], "accounts"),
+    options: cloneJson(spec.options ?? {}, "options"),
     state: cloneJson(spec.state ?? {}, "state"),
     inputs: cloneJson(spec.inputs ?? {}, "inputs"),
     expectedEffects: cloneJson(spec.expectedEffects ?? {}, "expectedEffects"),
+    mcpStatus: cloneJson(spec.mcpStatus ?? {}, "mcpStatus"),
     ...(spec.uncertain === undefined ? {} : { uncertain: spec.uncertain }),
     mcpTools: cloneJson(spec.mcp?.tools ?? [], "mcp.tools"),
     hasFetch: spec.fetch !== undefined,
@@ -593,8 +693,10 @@ export interface SyntheticRuntimeInit {
 export class SyntheticRuntime implements SyntheticRuntimeView {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   state: Record<string, unknown>
   readonly effects: SyntheticEffect[] = []
   readonly requests: SyntheticRequestRecord[] = []
@@ -615,8 +717,10 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     this.pluginName = init.pluginName
     this.bridge = init.bridge
     this.accounts = init.spec.accounts ?? []
+    this.options = deepFreeze(cloneJson(init.spec.options ?? {}, "options") as Record<string, unknown>)
     this.inputs = init.spec.inputs ?? {}
     this.expectedEffects = init.spec.expectedEffects ?? {}
+    this.mcpStatus = deepFreeze(cloneJson(init.spec.mcpStatus ?? {}, "mcpStatus") as Record<string, SyntheticMcpStatus>)
     this.state = cloneJson(init.spec.state ?? {}, "state") as Record<string, unknown>
     this.credentials = Object.fromEntries(this.accounts.flatMap((account) => (account.credential === undefined ? [] : [[account.alias, account.credential]])))
   }
@@ -728,9 +832,14 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     return { type: "oauth", access: account.credential, metadata: { account: alias } }
   }
 
-  /** What the fake `ctx.mcp.list()` answers: the mock servers the plugin registered through `ctx.mcp.transform`. */
-  mcpList(): { readonly data: readonly { readonly name: string; readonly integrationID: string; readonly config: unknown }[] } {
-    return { data: [...this.mcpServers.entries()].map(([name, config]) => ({ name, integrationID: name, config })) }
+  /** What the fake `ctx.mcp.list()` answers: the servers the plugin registered through `ctx.mcp.transform`, with controlled status. */
+  mcpList(): { readonly data: readonly { readonly name: string; readonly status: SyntheticMcpStatus; readonly integrationID: string }[] } {
+    return {
+      data: [...this.mcpServers.keys()].map((name) => {
+        const status = this.mcpStatus[name] ?? ({ status: "connected" } as const)
+        return { name, status: cloneJson(status, "mcpStatus") as SyntheticMcpStatus, integrationID: name }
+      }),
+    }
   }
 
   /** @internal Record one `ctx.mcp.transform` server config. */

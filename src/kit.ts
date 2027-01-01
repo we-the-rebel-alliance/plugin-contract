@@ -65,6 +65,7 @@ export {
   type SyntheticMcpBackend,
   type SyntheticMcpCall,
   type SyntheticMcpCallRecord,
+  type SyntheticMcpStatus,
   type SyntheticMcpTool,
   type SyntheticPromptRecord,
   type SyntheticProviderContext,

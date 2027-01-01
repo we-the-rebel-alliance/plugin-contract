@@ -120,8 +120,10 @@ function snapshotOf(): HostWorkerSnapshot {
       : {
           plugin: runtime.plugin,
           accounts: runtime.accounts,
+          options: runtime.options,
           inputs: runtime.inputs,
           expectedEffects: runtime.expectedEffects,
+          mcpStatus: runtime.mcpStatus,
           state: runtime.state,
           effects: runtime.effects,
           requests: runtime.requests,
@@ -247,9 +249,11 @@ if (init.synthetic !== undefined) {
   const spec: SyntheticProviderFixtureSpec = {
     plugin: serialized.plugin,
     accounts: serialized.accounts,
+    options: serialized.options,
     state: serialized.state,
     inputs: serialized.inputs,
     expectedEffects: serialized.expectedEffects,
+    mcpStatus: serialized.mcpStatus,
     ...(serialized.uncertain === undefined ? {} : { uncertain: serialized.uncertain }),
     ...(serialized.hasMcp ? { mcp: { tools: serialized.mcpTools } } : {}),
   }

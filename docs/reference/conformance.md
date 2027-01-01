@@ -230,6 +230,15 @@ const report = await runConformance(pluginDir, {
 - `accounts` supply the plugin's own profiles and clearly synthetic credentials (`synthetic-…`; real-looking secrets
   are refused). The child resolves fake OpenCode integration/OAuth connections from them and injects environment
   variables named by a profile's `credential.kind: "env"` only in its own isolated environment.
+- `options` supply the plugin's own non-secret JSON options to every T1 host run as `ctx.options`, for example an
+  HTTPS `.test` endpoint the plugin's manifest declares. They are validated as strict JSON, cloned and frozen, and
+  included in the fixture digest. Reserved authority, execution and prototype keys (`access`, `accounts`,
+  `allowUntestedHost`, `execution`, `__proto__`, `constructor`, `prototype`) and real-looking credentials are refused.
+- `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
+  OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
+  `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports
+  `{ status: "connected" }`; each entry also carries its `name` and `integrationID`. Status data is strict JSON, cloned,
+  frozen and part of the fixture digest.
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
   child. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`,
@@ -518,5 +527,5 @@ and fails when a block is missing or differs from the manifest.
 | `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, effects/asks/denied/MCP checks with a trusted fixture, the catalogue test and the simulated untested-host check |
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `syntheticProviderFixture`, `isTrustedSyntheticFixture` | create and identify the trusted, typed programmatic synthetic provider fixture |
-| `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
+| `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpStatus`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
 | `ConformanceOptions`, `ConformanceReport`, `EvidenceCause`, `EvidenceCounts`, `EvidenceExpectedEffect`, `EvidenceFixture`, `EvidenceOptions`, `EvidenceStatus`, `Finding`, `ProbeEvidence`, `UnprovenCheck` | the options (including the optional trusted `fixture` and release evidence metadata), the report, its per-probe evidence types, one finding and one unproven check |

@@ -46,6 +46,7 @@ import {
   type SyntheticFixtureAdapters,
   type SyntheticMcpCall,
   type SyntheticMcpCallRecord,
+  type SyntheticMcpStatus,
   type SyntheticMcpTool,
   type SyntheticPromptRecord,
   type SyntheticProviderContext,
@@ -425,7 +426,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
   const calls: HostCall[] = []
   let setupError: string | undefined
   let setupDone = false
-  let pluginOptions = options.options ?? {}
+  let pluginOptions: Readonly<Record<string, unknown>> = { ...(synthetic?.options ?? {}), ...(options.options ?? {}) }
   if (synthetic !== undefined && synthetic.accounts.length > 0 && options.manifest?.accounts !== undefined) {
     pluginOptions = {
       ...pluginOptions,
@@ -587,7 +588,11 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
       // not dial one. The recorded configs answer ctx.mcp.list() and feed the controlled mock backend when supplied.
       const registeredMcpServers = synthetic?.mcpServers ?? new Map<string, unknown>()
       const mcpList = () => ({
-        data: [...registeredMcpServers.entries()].map(([name, config]) => ({ name, integrationID: name, config })),
+        location: { directory: options.directory },
+        data:
+          synthetic !== undefined
+            ? synthetic.mcpList().data
+            : [...registeredMcpServers.keys()].map((name) => ({ name, status: { status: "connected" as const }, integrationID: name })),
       })
       const mcpProxy =
         realMcp !== undefined
@@ -903,8 +908,10 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
 export interface SyntheticWorkerSnapshot {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly state: Record<string, unknown>
   readonly effects: readonly SyntheticEffect[]
   readonly requests: readonly SyntheticRequestRecord[]
@@ -1098,8 +1105,10 @@ class RemoteSyntheticView implements SyntheticRuntimeView {
 
   get plugin(): string { return this.read().plugin }
   get accounts(): readonly SyntheticAccountSpec[] { return this.read().accounts }
+  get options(): Readonly<Record<string, unknown>> { return this.read().options }
   get inputs(): Readonly<Record<string, Readonly<Record<string, unknown>>>> { return this.read().inputs }
   get expectedEffects(): Readonly<Record<string, SyntheticExpectedEffect>> { return this.read().expectedEffects }
+  get mcpStatus(): Readonly<Record<string, SyntheticMcpStatus>> { return this.read().mcpStatus }
   get state(): Record<string, unknown> { return this.read().state }
   get effects(): readonly SyntheticEffect[] { return this.read().effects }
   get requests(): readonly SyntheticRequestRecord[] { return this.read().requests }
