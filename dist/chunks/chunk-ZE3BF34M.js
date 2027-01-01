@@ -3209,6 +3209,12 @@ function expectedEffectOf(value, where, accounts) {
   const state = expectedTransitionOf(value.state, where, value.target);
   return { operation: value.operation, account: value.account, target: value.target, state };
 }
+function ownSpecValue(spec, key) {
+  const descriptor = Object.getOwnPropertyDescriptor(spec, key);
+  if (descriptor === void 0) return void 0;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${key} must be a data property, not a getter or setter`);
+  return descriptor.value;
+}
 function syntheticProviderFixture(spec) {
   if (!plain(spec)) invalid("the fixture spec must be an object");
   if (typeof spec.plugin !== "string" || spec.plugin.trim() === "") invalid("plugin must name the plugin's manifest name");
@@ -3231,8 +3237,10 @@ function syntheticProviderFixture(spec) {
       ...credential === void 0 ? {} : { credential }
     });
   }
-  const options = spec.options === void 0 ? deepFreeze({}) : checkOptions(spec.options);
-  const mcpStatus = spec.mcpStatus === void 0 ? deepFreeze({}) : checkMcpStatus(spec.mcpStatus);
+  const rawOptions = ownSpecValue(spec, "options");
+  const rawMcpStatus = ownSpecValue(spec, "mcpStatus");
+  const options = rawOptions === void 0 ? deepFreeze({}) : checkOptions(rawOptions);
+  const mcpStatus = rawMcpStatus === void 0 ? deepFreeze({}) : checkMcpStatus(rawMcpStatus);
   const rawState = spec.state ?? {};
   if (!plain(rawState)) invalid("state must be an object");
   const state = cloneJson(rawState, "state");
@@ -3265,7 +3273,8 @@ function syntheticProviderFixture(spec) {
     for (const [index, tool] of spec.mcp.tools.entries()) {
       if (!plain(tool)) invalid(`mcp.tools[${index}] must be an object`);
       if (typeof tool.name !== "string" || tool.name.trim() === "") invalid(`mcp.tools[${index}].name must be a non-empty string`);
-      if (names.has(tool.name)) invalid(`mcp.tools repeats ${tool.name}`);
+      if (secretKinds(tool.name).length > 0) invalid("mcp.tools names must not contain a real credential; use a neutral tool name");
+      if (names.has(tool.name)) invalid(`mcp.tools repeats a tool name at index ${index}`);
       names.add(tool.name);
       if (tool.mutating !== void 0 && typeof tool.mutating !== "boolean") invalid(`mcp.tools[${index}].mutating must be a boolean`);
       if (tool.arguments !== void 0 && !plain(tool.arguments)) invalid(`mcp.tools[${index}].arguments must be an object`);
@@ -19046,9 +19055,6 @@ async function inspectHost(directory, manifest, host, options = {}) {
     recordMissingFixtureEvidence(evidence2, manifest, host, missing.message);
     missingFixtureRecorded = true;
   }
-  if (fixture !== void 0 && supported) {
-    evidence2?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host });
-  }
   if (manifest.accounts !== void 0 && aliases.length === 0) {
     const accountsError = error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
       path: "fixtures/conformance.json",
@@ -19056,6 +19062,9 @@ async function inspectHost(directory, manifest, host, options = {}) {
     });
     evidence2?.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsError.message, host });
     return { findings: [...preFindings, accountsError], unproven };
+  }
+  if (fixture !== void 0 && supported) {
+    evidence2?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host });
   }
   const runtime = hostRuntimeProblem();
   if (runtime !== void 0) {
@@ -21613,6 +21622,8 @@ async function t1(pluginDir, host, options = {}) {
     const entryProblem = entryOptionProblem(directory, options.entry);
     if (entryProblem !== void 0) return [entryProblem];
   }
+  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture);
+  if (suppliedFixtureProblem !== void 0) return [suppliedFixtureProblem];
   const read = readFixture(directory).fixture;
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
   const lazyFindings = effectiveEntry !== void 0 && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js") ? await lazyStubFindings(directory, effectiveEntry, "dist/index.js", installed.value.manifest) : [];
@@ -21669,6 +21680,11 @@ async function runConformance(pluginDir, options = {}) {
       ...ciRunValid ? { ciRun: options.evidence?.ciRun } : {}
     }
   });
+  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
+  if (suppliedFixtureProblem !== void 0) {
+    evidence2.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message });
+    return { ok: false, findings: [suppliedFixtureProblem], unproven: [], evidence: evidence2.entries };
+  }
   findings.push(...declarationFindings(installed.value));
   findings.push(...optionsFindings(manifest));
   const read = readFixture(directory);

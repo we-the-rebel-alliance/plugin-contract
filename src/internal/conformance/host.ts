@@ -134,9 +134,6 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     recordMissingFixtureEvidence(evidence, manifest, host, missing.message)
     missingFixtureRecorded = true
   }
-  if (fixture !== undefined && supported) {
-    evidence?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host })
-  }
   if (manifest.accounts !== undefined && aliases.length === 0) {
     const accountsError = error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
       path: "fixtures/conformance.json",
@@ -144,6 +141,9 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     })
     evidence?.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsError.message, host })
     return { findings: [...preFindings, accountsError], unproven }
+  }
+  if (fixture !== undefined && supported) {
+    evidence?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host })
   }
   const runtime = hostRuntimeProblem()
   if (runtime !== undefined) {

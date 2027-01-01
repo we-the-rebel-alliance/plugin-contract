@@ -547,6 +547,14 @@ function expectedEffectOf(value: unknown, where: string, accounts: readonly Synt
   return { operation: value.operation, account: value.account, target: value.target, state }
 }
 
+/** Read one own data property of the fixture spec without invoking inherited or accessor code. */
+function ownSpecValue(spec: Record<string, unknown>, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(spec, key)
+  if (descriptor === undefined) return undefined
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${key} must be a data property, not a getter or setter`)
+  return descriptor.value
+}
+
 /** Create a trusted, typed synthetic provider fixture. The only way to make one conformance accepts. */
 export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): SyntheticProviderFixture {
   if (!plain(spec)) invalid("the fixture spec must be an object")
@@ -570,8 +578,10 @@ export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): Sy
       ...(credential === undefined ? {} : { credential }),
     })
   }
-  const options = spec.options === undefined ? deepFreeze({}) : checkOptions(spec.options)
-  const mcpStatus = spec.mcpStatus === undefined ? deepFreeze({}) : checkMcpStatus(spec.mcpStatus)
+  const rawOptions = ownSpecValue(spec as unknown as Record<string, unknown>, "options")
+  const rawMcpStatus = ownSpecValue(spec as unknown as Record<string, unknown>, "mcpStatus")
+  const options = rawOptions === undefined ? deepFreeze({}) : checkOptions(rawOptions)
+  const mcpStatus = rawMcpStatus === undefined ? deepFreeze({}) : checkMcpStatus(rawMcpStatus)
   const rawState = spec.state ?? {}
   if (!plain(rawState)) invalid("state must be an object")
   const state = cloneJson(rawState, "state")
@@ -604,7 +614,8 @@ export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): Sy
     for (const [index, tool] of spec.mcp.tools.entries()) {
       if (!plain(tool)) invalid(`mcp.tools[${index}] must be an object`)
       if (typeof tool.name !== "string" || tool.name.trim() === "") invalid(`mcp.tools[${index}].name must be a non-empty string`)
-      if (names.has(tool.name)) invalid(`mcp.tools repeats ${tool.name}`)
+      if (secretKinds(tool.name).length > 0) invalid("mcp.tools names must not contain a real credential; use a neutral tool name")
+      if (names.has(tool.name)) invalid(`mcp.tools repeats a tool name at index ${index}`)
       names.add(tool.name)
       if (tool.mutating !== undefined && typeof tool.mutating !== "boolean") invalid(`mcp.tools[${index}].mutating must be a boolean`)
       if (tool.arguments !== undefined && !plain(tool.arguments)) invalid(`mcp.tools[${index}].arguments must be an object`)

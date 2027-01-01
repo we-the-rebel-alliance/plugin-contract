@@ -35,7 +35,7 @@ import { error, isOk, recordUnproven, warning, type ConformanceReport, type Evid
 import { ARCHIVE_DIGEST_PATTERN, EvidenceCollector, recordUnprovenEvidence } from "./internal/conformance/evidence.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, ownerConsistencyFindings, statusFindings } from "./internal/conformance/status.ts"
-import { captureEventCursors, replayEventCursors, type CapturedEventCursor } from "./internal/conformance/synthetic-checks.ts"
+import { captureEventCursors, replayEventCursors, syntheticFixtureProblem, type CapturedEventCursor } from "./internal/conformance/synthetic-checks.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
@@ -171,6 +171,8 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
     const entryProblem = entryOptionProblem(directory, options.entry)
     if (entryProblem !== undefined) return [entryProblem]
   }
+  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture)
+  if (suppliedFixtureProblem !== undefined) return [suppliedFixtureProblem]
   const read = readFixture(directory).fixture
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
   const lazyFindings =
@@ -236,6 +238,11 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
       ...(ciRunValid ? { ciRun: options.evidence?.ciRun } : {}),
     },
   })
+  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
+  if (suppliedFixtureProblem !== undefined) {
+    evidence.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message })
+    return { ok: false, findings: [suppliedFixtureProblem], unproven: [], evidence: evidence.entries }
+  }
 
   findings.push(...declarationFindings(installed.value))
   findings.push(...optionsFindings(manifest))

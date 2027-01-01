@@ -231,8 +231,10 @@ const report = await runConformance(pluginDir, {
   are refused). The child resolves fake OpenCode integration/OAuth connections from them and injects environment
   variables named by a profile's `credential.kind: "env"` only in its own isolated environment.
 - `options` supply the plugin's own non-secret JSON options to every T1 host run as `ctx.options`, for example an
-  HTTPS `.test` endpoint the plugin's manifest declares. They are validated against the plugin's closed
-  `capabilities.options` schema (including account profiles) before any host runs, so invalid values cannot execute.
+  HTTPS `.test` endpoint the plugin's manifest declares. They are read from own data descriptors on the fixture spec,
+  without inherited or accessor execution, and validated against the plugin's closed `capabilities.options` schema
+  (including account profiles) before lazy-entry parity or any host runs, so invalid values cannot execute or import an
+  awake plugin.
   Ordinary data-only structures are checked by descriptors before serialization or getters: dates, class instances,
   maps, custom `toJSON`, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol fields and
   real-looking string leaves or keys are refused without echoing secrets. Valid data is cloned and frozen, and included

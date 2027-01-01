@@ -12,6 +12,7 @@ import { createHost, createHostCore } from "../src/internal/host/index.ts"
 import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
 import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import { main } from "../src/kit.ts"
+import { buildLazyStubSource, type LazyPluginSpec } from "../src/lazy.ts"
 import { readInstalledManifest, type Manifest } from "../src/manifest.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -463,6 +464,34 @@ describe("the trusted synthetic provider fixture", () => {
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: symbolField as never }), /symbol fields/)
     assert.equal(getterCalls, 0, "getters never ran during fixture validation")
     assert.equal(toJsonCalls, 0, "custom toJSON never ran during fixture validation")
+    let specGetterCalls = 0
+    const optionsAccessorSpec = { plugin: "fixture", get options() { specGetterCalls += 1; return { endpoint: "https://api.example.test" } } }
+    const statusAccessorSpec = { plugin: "fixture", get mcpStatus() { specGetterCalls += 1; return { alpha: { status: "connected" } } } }
+    assert.throws(() => syntheticProviderFixture(optionsAccessorSpec as never), /options must be a data property, not a getter or setter/)
+    assert.throws(() => syntheticProviderFixture(statusAccessorSpec as never), /mcpStatus must be a data property, not a getter or setter/)
+    assert.equal(specGetterCalls, 0, "fixture spec accessors never ran")
+    let inheritedCalls = 0
+    const inheritedSpec = Object.create({
+      get options() { inheritedCalls += 1; return { endpoint: "https://bad.example.test" } },
+      get mcpStatus() { inheritedCalls += 1; return { alpha: { status: "failed", error: "inherited" } } },
+    }) as Record<string, unknown>
+    inheritedSpec["plugin"] = "fixture"
+    inheritedSpec["accounts"] = []
+    const inheritedFixture = syntheticProviderFixture(inheritedSpec as never)
+    assert.deepEqual(inheritedFixture.options, {})
+    assert.deepEqual(inheritedFixture.mcpStatus, {})
+    assert.equal(inheritedCalls, 0, "inherited fixture spec getters never ran")
+    const toolSecret = (() => {
+      try {
+        syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [{ name: fakeGhToken }, { name: fakeGhToken }] } })
+        return undefined
+      } catch (error) {
+        return error instanceof Error ? error : undefined
+      }
+    })()
+    assert.match(toolSecret?.message ?? "", /mcp\.tools names must not contain a real credential/)
+    assert.equal(toolSecret?.message.includes(fakeGhToken), false, "credential-shaped MCP tool name is never echoed")
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", mcp: { tools: [{ name: "same_tool" }, { name: "same_tool" }] } }), /mcp\.tools repeats a tool name at index 1/)
     const frozenInput = Object.freeze({ endpoint: "https://api.frozen.test", nested: Object.freeze({ a: 1 }) })
     const frozenFixture = syntheticProviderFixture({ plugin: "fixture", options: frozenInput })
     assert.equal(frozenFixture.options["endpoint"], "https://api.frozen.test")
@@ -1119,6 +1148,72 @@ describe("the trusted synthetic provider fixture", () => {
     }
   })
 })
+
+  test("an empty-account invalid fixture never records measured provider dependency success", { skip: skipHost }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const fixture = syntheticProviderFixture({ plugin: "fixture" })
+    const evidence = new EvidenceCollector({ fixture, directory: providerDirectory })
+    const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture, evidence })
+    assert.ok(inspection.findings.some((finding) => finding.id === "T1.accounts" && finding.level === "error"), inspection.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(
+      evidence.entries.some((entry) => entry.check === "T1.synthetic-fixture" && entry.probe === "provider-dependency" && entry.status === "measured"),
+      false,
+      "an empty-account invalid fixture never records a measured provider-dependency success",
+    )
+  })
+
+  test("t1 and runConformance reject invalid fixture options before lazy parity imports or runs awake entry", async () => {
+    const directory = mkdtempSync(join(scratch, "lazy-invalid-options-"))
+    mkdirSync(join(directory, "dist"), { recursive: true })
+    writeFileSync(join(directory, "package.json"), readFileSync(join(fixtureDirectory, "package.json"), "utf8"))
+    const importMarker = join(directory, "awake-import.marker")
+    const setupMarker = join(directory, "awake-setup.marker")
+    const spec: LazyPluginSpec = {
+      name: "fixture",
+      title: "Fixture",
+      version: "1.0.0",
+      hostRange: "2.6.7",
+      testedHosts: [],
+      via: "mcp",
+      mcpUrl: "https://mcp.fixture.example.test/v1/mcp",
+      mcpOAuth: "client",
+      mcpOAuthConfig: { scope: "read write" },
+      pluginEntry: "./plugin.js",
+    }
+    writeFileSync(join(directory, "dist", "index.js"), buildLazyStubSource(spec), "utf8")
+    writeFileSync(
+      join(directory, "dist", "plugin.js"),
+      `import { appendFileSync } from "node:fs"
+appendFileSync(${JSON.stringify(importMarker)}, "import\n")
+export default {
+  id: "fixture",
+  async setup(ctx) {
+    appendFileSync(${JSON.stringify(setupMarker)}, "setup\n")
+    await ctx.mcp?.transform?.((editor) => {
+      editor?.set?.("fixture", { type: "remote", url: "https://mcp.fixture.example.test/v1/mcp", oauth: { scope: "read write" }, disabled: true })
+    })
+  },
+}
+`,
+      "utf8",
+    )
+    const fixture = syntheticProviderFixture({ plugin: "fixture", options: { undeclaredOption: true } })
+    const t1Findings = await t1(directory, "2.6.7", { fixture })
+    const t1Finding = t1Findings.find((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error")
+    assert.ok(t1Finding, t1Findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(t1Finding?.message ?? "", /effective plugin options do not match capabilities\.options/)
+    assert.equal(existsSync(importMarker), false, "t1 rejected before importing the awake lazy entry")
+    assert.equal(existsSync(setupMarker), false, "t1 rejected before running awake setup")
+    const report = await runConformance(directory, { hosts: ["2.6.7"], fixture })
+    assert.equal(report.ok, false)
+    assert.ok(report.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error" && /effective plugin options do not match capabilities\.options/.test(finding.message)), report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(existsSync(importMarker), false, "runConformance rejected before importing the awake lazy entry")
+    assert.equal(existsSync(setupMarker), false, "runConformance rejected before running awake setup")
+    const failedEvidence = (report.evidence ?? []).find((entry) => entry.check === "T1.synthetic-fixture" && entry.probe === "validation")
+    assert.equal(failedEvidence?.status, "failed")
+    assert.equal(failedEvidence?.cause, "fixture-invalid")
+    assert.equal(failedEvidence?.failureCode, undefined)
+  })
 
 describe("provider-dependent conformance with the synthetic fixture adapter", () => {
   test("proves plan positive, refusal/zero effect, approved one effect, identical repeat, uncertain path, asks, denied routes and mock MCP", { skip: skipHost, timeout: 180_000 }, async () => {
