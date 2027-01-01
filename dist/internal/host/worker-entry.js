@@ -17892,7 +17892,11 @@ function openExecutionJournal(options) {
   }
   db.exec("DROP INDEX IF EXISTS executions_intent_operation_id");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
-  db.exec(`CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`);
+  const existingSuspectIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get();
+  if (existingSuspectIndex !== void 0 && existingSuspectIndex.sql !== SUSPECT_INTENT_INDEX_SQL) {
+    db.exec("DROP INDEX executions_suspect_intent");
+  }
+  db.exec(SUSPECT_INTENT_INDEX_CREATE);
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");
@@ -18811,7 +18815,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, DIRECT_INTENT_KEYS, SUSPECT_INTENT_WHERE, SUSPECT_INTENT_EXPRESSION, SUSPECT_INTENT_PREDICATE, LOCK_RETRY_DELAYS_MS;
+var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, DIRECT_INTENT_KEYS, DIRECT_INTENT_CANONICAL_SQL, SUSPECT_INTENT_WHERE, SUSPECT_INTENT_SCOPE, SUSPECT_INTENT_EXPRESSION, SUSPECT_INTENT_PREDICATE, SUSPECT_INTENT_INDEX_SQL, SUSPECT_INTENT_INDEX_CREATE, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -18892,9 +18896,24 @@ CREATE TABLE IF NOT EXISTS grant_uses (
 );
 `;
     DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
+    DIRECT_INTENT_CANONICAL_SQL = `json_object(
+  'action', json_extract(intent_json, '$.action'),
+  'at', json_extract(intent_json, '$.at'),
+  'authority_source', json_extract(intent_json, '$.authority_source'),
+  'capability', json_extract(intent_json, '$.capability'),
+  'context_digest', json_extract(intent_json, '$.context_digest'),
+  'effects', json_extract(intent_json, '$.effects'),
+  'grant_jti', json_extract(intent_json, '$.grant_jti'),
+  'input_digest', json_extract(intent_json, '$.input_digest'),
+  'method', json_extract(intent_json, '$.method'),
+  'operation_id', json_extract(intent_json, '$.operation_id')
+)`;
     SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL AND json_valid(intent_json)";
-    SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_extract(intent_json, '$.operation_id') IS NOT NULL AND (operation_id IS NULL OR operation_id != json_extract(intent_json, '$.operation_id') OR plan_id NOT LIKE 'direct:%' OR length(plan_id) NOT IN (43, 50) OR instr(intent_json, '"operation_id":') = 0 OR length(intent_json) - length(replace(intent_json, '"operation_id":', '')) != length('"operation_id":') OR instr(intent_json, '\\u') > 0) THEN 1 END`;
+    SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
+    SUSPECT_INTENT_EXPRESSION = `CASE WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
     SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
+    SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
+    SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
     LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800];
   }
 });
@@ -22243,8 +22262,7 @@ function schemaViolationRefusal(what) {
   validationRefusals.add(error2);
   return error2;
 }
-function checkedOutput(entry, value) {
-  const normalized = normalizeOutput(entry, value);
+function checkedNormalizedOutput(entry, normalized) {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
@@ -22670,21 +22688,22 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     } catch (error2) {
       throw entry.item.operationIdField === void 0 ? error2 : sanitizePrivateHandlerError(error2, privateInputValues, environment, entry);
     }
+    const normalizedResult = normalizeOutput(entry, rawResult);
     let previewSecret = { hasSecret: false, value: void 0 };
-    let resultToValidate = rawResult;
-    if (entry.item.plans === true && plain15(rawResult)) {
-      const extracted = extractPlanSecret(rawResult);
+    let resultToValidate = normalizedResult;
+    if (entry.item.plans === true && plain15(normalizedResult)) {
+      const extracted = extractPlanSecret(normalizedResult);
       resultToValidate = extracted.answer;
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings);
         collectSecretStrings(extracted.secret, secretStrings);
-        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
+        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) };
       }
     }
-    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(publicResult(rawResult), entry.output, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
-    const checkedValue = checkedOutput(entry, resultToValidate);
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate);
     const rawPublic = publicResult(checkedValue);
     if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);

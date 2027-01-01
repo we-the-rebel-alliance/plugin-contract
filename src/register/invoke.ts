@@ -911,8 +911,7 @@ function schemaViolationRefusal(what: string): RegisterError {
   return error
 }
 
-export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
-  const normalized = normalizeOutput(entry, value)
+function checkedNormalizedOutput(entry: MethodEntry, normalized: unknown): unknown {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized)
     if (!plan.ok) {
@@ -929,6 +928,10 @@ export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
   const checked = validate(entry.output, normalized)
   if (!checked.ok) throw schemaViolationRefusal(`${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`)
   return checked.value
+}
+
+export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
+  return checkedNormalizedOutput(entry, normalizeOutput(entry, value))
 }
 
 const PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"] as const
@@ -1407,22 +1410,25 @@ export async function execute(
     } catch (error) {
       throw entry.item.operationIdField === undefined ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry)
     }
+    // Materialise the full handler answer once, so getters/toJSON run once and privacy and validation inspect the
+    // same normalised JSON value, including reserved top-level usage until the later public-result strip.
+    const normalizedResult = normalizeOutput(entry, rawResult)
     // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
     let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
-    let resultToValidate: unknown = rawResult
-    if (entry.item.plans === true && plain(rawResult)) {
-      const extracted = extractPlanSecret(rawResult)
+    let resultToValidate: unknown = normalizedResult
+    if (entry.item.plans === true && plain(normalizedResult)) {
+      const extracted = extractPlanSecret(normalizedResult)
       resultToValidate = extracted.answer
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings)
         collectSecretStrings(extracted.secret, secretStrings)
-        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) }
+        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) }
       }
     }
-    if (entry.item.operationIdField !== undefined && privateEchoInOutput(publicResult(rawResult), entry.output, privateInputValues)) {
+    if (entry.item.operationIdField !== undefined && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
     }
-    const checkedValue = checkedOutput(entry, resultToValidate)
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate)
     const rawPublic = publicResult(checkedValue)
     if (resolvedCredential !== undefined && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`)

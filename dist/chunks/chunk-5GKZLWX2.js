@@ -1320,9 +1320,24 @@ function parseIntentJsonText(text) {
   }
 }
 var DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
+var DIRECT_INTENT_CANONICAL_SQL = `json_object(
+  'action', json_extract(intent_json, '$.action'),
+  'at', json_extract(intent_json, '$.at'),
+  'authority_source', json_extract(intent_json, '$.authority_source'),
+  'capability', json_extract(intent_json, '$.capability'),
+  'context_digest', json_extract(intent_json, '$.context_digest'),
+  'effects', json_extract(intent_json, '$.effects'),
+  'grant_jti', json_extract(intent_json, '$.grant_jti'),
+  'input_digest', json_extract(intent_json, '$.input_digest'),
+  'method', json_extract(intent_json, '$.method'),
+  'operation_id', json_extract(intent_json, '$.operation_id')
+)`;
 var SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL AND json_valid(intent_json)";
-var SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_extract(intent_json, '$.operation_id') IS NOT NULL AND (operation_id IS NULL OR operation_id != json_extract(intent_json, '$.operation_id') OR plan_id NOT LIKE 'direct:%' OR length(plan_id) NOT IN (43, 50) OR instr(intent_json, '"operation_id":') = 0 OR length(intent_json) - length(replace(intent_json, '"operation_id":', '')) != length('"operation_id":') OR instr(intent_json, '\\u') > 0) THEN 1 END`;
+var SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
+var SUSPECT_INTENT_EXPRESSION = `CASE WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
 var SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
+var SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
+var SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
 function directIntentMatchesRow(row) {
   if (row.intent_json === null) return false;
   const parsed = parseIntentJsonText(row.intent_json);
@@ -1495,7 +1510,11 @@ function openExecutionJournal(options) {
   }
   db.exec("DROP INDEX IF EXISTS executions_intent_operation_id");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
-  db.exec(`CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`);
+  const existingSuspectIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get();
+  if (existingSuspectIndex !== void 0 && existingSuspectIndex.sql !== SUSPECT_INTENT_INDEX_SQL) {
+    db.exec("DROP INDEX executions_suspect_intent");
+  }
+  db.exec(SUSPECT_INTENT_INDEX_CREATE);
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");

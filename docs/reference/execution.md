@@ -37,13 +37,16 @@ grantless call with no operation id stays keyless and receives a fresh random re
 only an opaque, domain-separated derived identity rather than the raw caller key, including when a `writeOnly` input
 equals that key. Prior plugin-local direct rows recorded with a raw key are matched during migration inside the direct transaction by
 both old and current deterministic plan identities and by raw or opaque operation matches in the operation column and
-`intent_json.operation_id`, with normal plan/operation lookup staying indexed and a boolean suspect-row index triggering
-a safe fallback scan only for legacy or corrupt rows; opening a journal never copies a raw caller key into a new durable
-index. Normal completed successes replay without redispatch; executing, uncertain and failed rows stay refused; changed
-input, method or scope conflicts refuse without exposing the old key. Durable plan, operation and intent identities
-must agree canonically with all redundant intent fields, explicit grant marker presence and the creation timestamp;
-duplicate, escaped, contradictory, invalid or malformed plan/operation/intent/authority/grant evidence, or ambiguous
-multiple matching records, refuse without dispatch or disclosure, while unrelated records remain independent. Its durable lookup is keyed by
+`intent_json.operation_id`, with normal plan/operation lookup staying indexed and a partial boolean suspect-row index
+triggering a safe fallback scan only for legacy or corrupt rows; its canonical SQL representation detects identifier
+mismatch and any noncanonical intent representation (duplicate or null-first keys, decoded alternate spellings, arbitrary
+whitespace, reordered or missing fields), while healthy rows stay out of the index and opening a journal never copies a
+raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
+failed rows stay refused; changed input, method or scope conflicts refuse without exposing the old key. Durable plan,
+operation and intent identities must agree canonically with all redundant intent fields, explicit grant marker presence
+and the creation timestamp; duplicate, escaped, contradictory, invalid or malformed plan/operation/intent/authority/grant
+evidence, or ambiguous multiple matching records, refuse without dispatch or disclosure, while unrelated records remain
+independent. Its durable lookup is keyed by
 that operation id plus immutable caller/request identity (never mutable expiry or just the input), and validates exact
 input, targets, policy, authority, credential, caller identity and the optional `bindingContext` digest against the
 stored binding; raw binding context is never stored and must be a plain JSON object before canonicalisation, never a

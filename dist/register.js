@@ -28,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-564GCB2P.js";
+} from "./chunks/chunk-5GKZLWX2.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1571,8 +1571,7 @@ function schemaViolationRefusal(what) {
   validationRefusals.add(error);
   return error;
 }
-function checkedOutput(entry, value) {
-  const normalized = normalizeOutput(entry, value);
+function checkedNormalizedOutput(entry, normalized) {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
@@ -2000,21 +1999,22 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     } catch (error) {
       throw entry.item.operationIdField === void 0 ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry);
     }
+    const normalizedResult = normalizeOutput(entry, rawResult);
     let previewSecret = { hasSecret: false, value: void 0 };
-    let resultToValidate = rawResult;
-    if (entry.item.plans === true && plain2(rawResult)) {
-      const extracted = extractPlanSecret(rawResult);
+    let resultToValidate = normalizedResult;
+    if (entry.item.plans === true && plain2(normalizedResult)) {
+      const extracted = extractPlanSecret(normalizedResult);
       resultToValidate = extracted.answer;
       if (extracted.hasSecret) {
         collectSecretStrings(extracted.secret, planSecretStrings);
         collectSecretStrings(extracted.secret, secretStrings);
-        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
+        previewSecret = { hasSecret: true, value: structuredClone(extracted.secret) };
       }
     }
-    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(publicResult(rawResult), entry.output, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
-    const checkedValue = checkedOutput(entry, resultToValidate);
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate);
     const rawPublic = publicResult(checkedValue);
     if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);

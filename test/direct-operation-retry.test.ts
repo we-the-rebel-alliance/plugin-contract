@@ -108,6 +108,9 @@ const withTempJournal = async (run: (path: string, directory: string) => Promise
   }
 }
 
+const journalFilesContain = (path: string, needle: string): boolean =>
+  [path, `${path}-wal`, `${path}-shm`].some((file) => existsSync(file) && readFileSync(file).toString("latin1").includes(needle))
+
 describe("direct write operation identity opt-in", () => {
   test("the manifest accepts operationIdField only on a direct write with a bounded non-empty string input property", () => {
     assert.equal(checkManifest(directManifest()).ok, true)
@@ -3223,6 +3226,298 @@ describe("pre-validation privacy, raw-index safety and canonical intent evidence
       } finally {
         await registration.dispose()
         journal.close()
+      }
+    })
+  })
+})
+
+describe("canonical suspect fallback and single normalised output privacy", () => {
+  test("duplicate null-first and whitespace-hidden intent identities refuse cross-account retries for legacy and opaque rows", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "optional", operationIdField: "operation_id", input: schema }
+      })
+      const hash = manifestHash(own)
+      const now = 1_800_000_000_000
+      const bindingOf = (operationId: string) => ({
+        authoritySource: "plugin-local" as const,
+        operationId,
+        package: "demo",
+        plugin: "demo",
+        manifest: hash,
+        previewMethod: "direct_write",
+        commitMethod: "direct_write",
+        capability: "demo.direct_write",
+        consumer: "build",
+        account: "work",
+        principal: null,
+        effects: ["irreversible"] as const,
+      })
+      const cases = [
+        { key: "null-first-legacy-key-77", current: false, kind: "null-first" as const },
+        { key: "null-first-current-key-78", current: true, kind: "null-first" as const },
+        { key: "whitespace-dup-legacy-key-79", current: false, kind: "whitespace" as const },
+        { key: "whitespace-dup-current-key-80", current: true, kind: "whitespace" as const },
+      ]
+      const storedOperation = (row: (typeof cases)[number]): string =>
+        row.current ? `direct-op:local:${digestValue({ domain: "plugin-local", key: row.key })}` : row.key
+      const oldJournal = openExecutionJournal({ path, now: () => now })
+      try {
+        for (const row of cases) {
+          const operation = storedOperation(row)
+          const begun = oldJournal.beginDirect({ ...bindingOf(operation), input: { operation_id: row.key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, seeded: row.kind }).ok, true)
+        }
+      } finally {
+        oldJournal.close()
+      }
+      const db = new DatabaseSync(path)
+      try {
+        for (const row of cases) {
+          const operation = storedOperation(row)
+          const stored = db.prepare("SELECT plan_id, intent_json FROM executions WHERE operation_id = ?").get(operation) as { readonly plan_id: string; readonly intent_json: string }
+          const escaped = JSON.stringify(operation).slice(1, -1)
+          if (row.kind === "null-first") {
+            const intent = stored.intent_json.replace(`"operation_id":"${escaped}"`, `"operation_id":null,"operation_id":"${escaped}"`)
+            db.prepare("UPDATE executions SET operation_id = NULL, intent_json = ? WHERE plan_id = ?").run(intent, stored.plan_id)
+          } else {
+            const damaged = `damaged-first-${row.key}`
+            const intent = stored.intent_json.replace(`"operation_id":"${escaped}"`, `"operation_id" : "${damaged}","operation_id":"${escaped}"`)
+            db.prepare("UPDATE executions SET operation_id = ?, intent_json = ? WHERE plan_id = ?").run(damaged, intent, stored.plan_id)
+          }
+        }
+        // Simulate the previous revision's stale partial-index definition; reopening must replace it.
+        db.exec("DROP INDEX IF EXISTS executions_suspect_intent")
+        db.exec(`CREATE INDEX executions_suspect_intent ON executions(CASE WHEN json_extract(intent_json, '$.operation_id') IS NOT NULL AND (operation_id IS NULL OR operation_id != json_extract(intent_json, '$.operation_id') OR plan_id NOT LIKE 'direct:%' OR length(plan_id) NOT IN (43, 50) OR instr(intent_json, '"operation_id":') = 0 OR length(intent_json) - length(replace(intent_json, '"operation_id":', '')) != length('"operation_id":') OR instr(intent_json, '\\u') > 0) THEN 1 END) WHERE intent_json IS NOT NULL AND json_valid(intent_json)`)
+      } finally {
+        db.close()
+      }
+
+      const journal = openExecutionJournal({ path, now: () => now })
+      let dispatches = 0
+      const h = makeHarness({
+        hostExecution: null,
+        authenticateInvocation: null,
+        journal,
+        options: { accounts: { work: {}, personal: {} } },
+      })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: schema, output: OBJECT, run: async () => ((dispatches += 1), { ok: true, fresh: true }) }),
+        { execution: { journal } },
+      )
+      const call = (key: string, account: string) => h.tools.get("demo_direct_write")!.tool.execute({ account, operation_id: key, target: "button" }, context())
+      try {
+        for (const row of cases) {
+          await assert.rejects(
+            call(row.key, "personal"),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PERMISSION_DENIED/.test(error.message) &&
+              !error.message.includes(row.key) &&
+              !error.message.includes("seeded") &&
+              !error.message.includes("fresh"),
+          )
+          await assert.rejects(
+            call(row.key, "work"),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PLAN_USED/.test(error.message) &&
+              !error.message.includes(row.key) &&
+              !error.message.includes("seeded") &&
+              !error.message.includes("fresh"),
+          )
+        }
+        assert.equal(dispatches, 0, "damaged evidence never dispatched on either account")
+        const checked = new DatabaseSync(path)
+        try {
+          const rows = checked.prepare("SELECT state, result_json FROM executions ORDER BY created_at").all() as { readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, cases.length)
+          assert.equal(rows.every((row) => row.state === "succeeded"), true)
+          assert.equal(rows.filter((row) => row.result_json?.includes("fresh") ?? false).length, 0)
+          const indexSql = checked.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get() as { readonly sql: string }
+          assert.ok(indexSql.sql.includes("json_object"))
+          assert.equal(indexSql.sql.includes("null-first"), false)
+          assert.equal(indexSql.sql.includes("whitespace"), false)
+        } finally {
+          checked.close()
+        }
+        assert.deepEqual((await call("fresh-independent-personal-key", "personal")).output, { ok: true, fresh: true })
+        assert.equal(dispatches, 1, "an unrelated operation remains independent")
+        const after = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = after.prepare("SELECT operation_id, state, result_json FROM executions ORDER BY created_at").all() as { readonly operation_id: string | null; readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, cases.length + 1)
+          assert.equal(rows.filter((row) => row.result_json?.includes("fresh") ?? false).length, 1)
+        } finally {
+          after.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
+  test("usage, toJSON, throwing and changing accessors are checked before validation on one normalised full output", async () => {
+    await withTempJournal(async (path) => {
+      const inputSchema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const outputSchema = {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          usage: { type: "object", properties: {}, additionalProperties: { type: "integer" } },
+          nested: { type: "object", properties: {}, additionalProperties: { type: "integer" } },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+      })
+      const keyUsage = "usage-nested-invalid-key-81"
+      const keyToJson = "toJSON-nested-invalid-key-82"
+      const keyChangingGetter = "changing-getter-key-83"
+      const keyChangingToJson = "changing-toJSON-key-84"
+      const keyThrowingGetter = "throwing-getter-key-85"
+      const keyThrowingToJson = "throwing-toJSON-key-86"
+      const refusalKeys = [keyUsage, keyToJson, keyThrowingGetter, keyThrowingToJson] as const
+      const successKeys = [keyChangingGetter, keyChangingToJson] as const
+      let gets = 0
+      let toJsonCalls = 0
+      let dispatches = 0
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: outputSchema,
+          run: async (input) => {
+            dispatches += 1
+            const key = String(input["operation_id"])
+            if (key === keyUsage) return { ok: true, usage: { [key]: "not-an-integer" } }
+            if (key === keyToJson) {
+              return {
+                ok: true,
+                toJSON: () => ({ ok: true, nested: { [key]: "not-an-integer" } }),
+              }
+            }
+            if (key === keyChangingGetter) {
+              const result: Record<string, unknown> = { ok: true }
+              Object.defineProperty(result, "nested", {
+                enumerable: true,
+                configurable: true,
+                get() {
+                  gets += 1
+                  return gets === 1 ? {} : { [key]: "not-an-integer" }
+                },
+              })
+              return result
+            }
+            if (key === keyChangingToJson) {
+              return {
+                toJSON() {
+                  toJsonCalls += 1
+                  return toJsonCalls === 1 ? { ok: true } : { ok: true, nested: { [key]: "not-an-integer" } }
+                },
+              }
+            }
+            if (key === keyThrowingGetter) {
+              const result: Record<string, unknown> = { ok: true }
+              Object.defineProperty(result, "nested", {
+                enumerable: true,
+                configurable: true,
+                get() {
+                  throw new Error(`getter failed with ${key}`)
+                },
+              })
+              return result
+            }
+            if (key === keyThrowingToJson) {
+              return {
+                ok: true,
+                toJSON() {
+                  throw new Error(`toJSON failed with ${key}`)
+                },
+              }
+            }
+            return { ok: true }
+          },
+        }),
+        { execution: { journal } },
+      )
+      const call = (key: string) => h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context())
+      const opaque = (key: string): string => `direct-op:local:${digestValue({ domain: "plugin-local", key })}`
+      const rowOf = (key: string): { readonly state: string; readonly result_json: string | null; readonly failure_json: string | null } => {
+        const checked = new DatabaseSync(path)
+        try {
+          return checked.prepare("SELECT state, result_json, failure_json FROM executions WHERE operation_id = ?").get(opaque(key)) as { readonly state: string; readonly result_json: string | null; readonly failure_json: string | null }
+        } finally {
+          checked.close()
+        }
+      }
+      try {
+        for (const key of refusalKeys) {
+          await assert.rejects(
+            call(key),
+            (error: unknown) =>
+              error instanceof Error &&
+              /SCHEMA_VIOLATION/.test(error.message) &&
+              !error.message.includes(key) &&
+              !error.message.includes("not-an-integer"),
+          )
+          const row = rowOf(key)
+          assert.equal(row.state, "uncertain")
+          assert.equal(row.result_json, null)
+          assert.equal(row.failure_json?.includes(key) ?? false, false)
+          assert.equal(journalFilesContain(path, key), false, `retained journal bytes do not contain ${key}`)
+        }
+        assert.deepEqual((await call(keyChangingGetter)).output, { ok: true, nested: {} })
+        assert.equal(gets, 1, "the changing getter ran once for both privacy and validation")
+        assert.deepEqual((await call(keyChangingToJson)).output, { ok: true })
+        assert.equal(toJsonCalls, 1, "the changing toJSON ran once for both privacy and validation")
+        for (const key of successKeys) {
+          const row = rowOf(key)
+          assert.equal(row.state, "succeeded")
+          assert.equal(row.result_json?.includes(key) ?? false, false)
+          assert.equal(row.failure_json, null)
+          assert.equal(journalFilesContain(path, key), false)
+        }
+        assert.equal(dispatches, refusalKeys.length + successKeys.length)
+        for (const key of refusalKeys) {
+          await assert.rejects(call(key), (error: unknown) => error instanceof Error && /PLAN_USED/.test(error.message) && !error.message.includes(key))
+        }
+        assert.deepEqual((await call(keyChangingGetter)).output, { ok: true, nested: {} })
+        assert.deepEqual((await call(keyChangingToJson)).output, { ok: true })
+        assert.equal(dispatches, refusalKeys.length + successKeys.length, "retries and replays dispatched nothing new")
+        for (const key of [...refusalKeys, ...successKeys]) assert.equal(journalFilesContain(path, key), false)
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      for (const key of [...refusalKeys, ...successKeys]) {
+        assert.equal(journalFilesContain(path, key), false, `closed journal files do not contain ${key}`)
       }
     })
   })
