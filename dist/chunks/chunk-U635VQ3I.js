@@ -1422,7 +1422,7 @@ function skipIntentValue(text, start) {
     return stringEnd === void 0 ? { end: text.length, complete: false } : { end: stringEnd, complete: true };
   }
   if (first === "{" || first === "[") {
-    let depth = 0;
+    const stack = [];
     while (index < text.length) {
       const char = text[index];
       if (char === '"') {
@@ -1431,10 +1431,11 @@ function skipIntentValue(text, start) {
         index = stringEnd;
         continue;
       }
-      if (char === "{" || char === "[") depth += 1;
-      else if (char === "}" || char === "]") {
-        depth -= 1;
-        if (depth === 0) return { end: index + 1, complete: true };
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]");
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text.length, complete: false };
+        if (stack.length === 0) return { end: index + 1, complete: true };
       }
       index += 1;
     }
@@ -1453,9 +1454,14 @@ function rootOperationIdsTolerant(text) {
   if (text[index] !== "{") return { ids, traversable: false };
   index += 1;
   let traversable = false;
-  while (index < text.length) {
+  while (index <= text.length) {
     index = skipIntentWhitespace(text, index);
-    if (index >= text.length || text[index] === "}") break;
+    if (index >= text.length) break;
+    if (text[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text, index) === text.length;
+      break;
+    }
     if (text[index] !== '"') break;
     const key = parseIntentStringAt(text, index);
     if (!key.ok) break;
@@ -1486,16 +1492,20 @@ function rootOperationIdsTolerant(text) {
     }
     if (text[index] === "}") {
       index += 1;
-      traversable = true;
-      break;
-    }
-    if (index >= text.length) {
-      traversable = true;
+      traversable = skipIntentWhitespace(text, index) === text.length;
       break;
     }
     break;
   }
   return { ids, traversable };
+}
+function isStrictJson(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 var DIRECT_INTENT_CANONICAL_SQL = `json_object(
   'action', json_extract(intent_json, '$.action'),
@@ -2408,7 +2418,8 @@ function openExecutionJournal(options) {
               if (row.intent_json === null) continue;
               const recovered = rootOperationIdsTolerant(row.intent_json);
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
-              const matches = recoveredMatch || !recovered.traversable && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable;
+              const matches = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
               if (matches) candidateMap.set(row.plan_id, row);
             }
           }

@@ -3573,6 +3573,12 @@ describe("canonical suspect fallback and single normalised output privacy", () =
         "broken-root",
         "escaped-after-damage",
         "broken-prior-id",
+        "extra-brace-before-op",
+        "extra-brace-after-comma",
+        "missing-effects-bracket",
+        "wrong-effects-brace",
+        "wrong-root-delimiter",
+        "trailing-brace",
       ] as const
       const rows = variants.flatMap((variant, index) =>
         [false, true].map((current) => ({
@@ -3670,6 +3676,24 @@ describe("canonical suspect fallback and single normalised output privacy", () =
               break
             case "broken-prior-id":
               intent = `{"operation_id":"bad${backslash}q",${tail}`
+              break
+            case "extra-brace-before-op":
+              intent = stored.intent_json.replace(',"operation_id"', '},"operation_id"')
+              break
+            case "extra-brace-after-comma":
+              intent = stored.intent_json.replace('"operation_id"', '}"operation_id"')
+              break
+            case "missing-effects-bracket":
+              intent = stored.intent_json.replace('"effects":["irreversible"]', '"effects":["irreversible"')
+              break
+            case "wrong-effects-brace":
+              intent = stored.intent_json.replace('"effects":["irreversible"]', '"effects":["irreversible"}')
+              break
+            case "wrong-root-delimiter":
+              intent = `${stored.intent_json.slice(0, -1)}]`
+              break
+            case "trailing-brace":
+              intent = `${stored.intent_json}}`
               break
           }
           if (row.current) {

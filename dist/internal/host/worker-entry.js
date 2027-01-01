@@ -17821,7 +17821,7 @@ function skipIntentValue(text3, start) {
     return stringEnd === void 0 ? { end: text3.length, complete: false } : { end: stringEnd, complete: true };
   }
   if (first === "{" || first === "[") {
-    let depth = 0;
+    const stack = [];
     while (index < text3.length) {
       const char = text3[index];
       if (char === '"') {
@@ -17830,10 +17830,11 @@ function skipIntentValue(text3, start) {
         index = stringEnd;
         continue;
       }
-      if (char === "{" || char === "[") depth += 1;
-      else if (char === "}" || char === "]") {
-        depth -= 1;
-        if (depth === 0) return { end: index + 1, complete: true };
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]");
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text3.length, complete: false };
+        if (stack.length === 0) return { end: index + 1, complete: true };
       }
       index += 1;
     }
@@ -17852,9 +17853,14 @@ function rootOperationIdsTolerant(text3) {
   if (text3[index] !== "{") return { ids, traversable: false };
   index += 1;
   let traversable = false;
-  while (index < text3.length) {
+  while (index <= text3.length) {
     index = skipIntentWhitespace(text3, index);
-    if (index >= text3.length || text3[index] === "}") break;
+    if (index >= text3.length) break;
+    if (text3[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text3, index) === text3.length;
+      break;
+    }
     if (text3[index] !== '"') break;
     const key = parseIntentStringAt(text3, index);
     if (!key.ok) break;
@@ -17885,16 +17891,20 @@ function rootOperationIdsTolerant(text3) {
     }
     if (text3[index] === "}") {
       index += 1;
-      traversable = true;
-      break;
-    }
-    if (index >= text3.length) {
-      traversable = true;
+      traversable = skipIntentWhitespace(text3, index) === text3.length;
       break;
     }
     break;
   }
   return { ids, traversable };
+}
+function isStrictJson(text3) {
+  try {
+    JSON.parse(text3);
+    return true;
+  } catch {
+    return false;
+  }
 }
 function directIntentMatchesRow(row) {
   if (row.intent_json === null) return false;
@@ -18788,7 +18798,8 @@ function openExecutionJournal(options) {
               if (row.intent_json === null) continue;
               const recovered = rootOperationIdsTolerant(row.intent_json);
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
-              const matches2 = recoveredMatch || !recovered.traversable && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable;
+              const matches2 = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
               if (matches2) candidateMap.set(row.plan_id, row);
             }
           }

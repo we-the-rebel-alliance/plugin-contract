@@ -1278,7 +1278,7 @@ function skipIntentValue(text: string, start: number): SkippedIntentValue {
     return stringEnd === undefined ? { end: text.length, complete: false } : { end: stringEnd, complete: true }
   }
   if (first === "{" || first === "[") {
-    let depth = 0
+    const stack: string[] = []
     while (index < text.length) {
       const char = text[index]!
       if (char === '"') {
@@ -1287,10 +1287,11 @@ function skipIntentValue(text: string, start: number): SkippedIntentValue {
         index = stringEnd
         continue
       }
-      if (char === "{" || char === "[") depth += 1
-      else if (char === "}" || char === "]") {
-        depth -= 1
-        if (depth === 0) return { end: index + 1, complete: true }
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]")
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text.length, complete: false }
+        if (stack.length === 0) return { end: index + 1, complete: true }
       }
       index += 1
     }
@@ -1311,10 +1312,10 @@ interface RootIntentScan {
 
 /**
  * Extract decoded root-level `operation_id` string values from durable intent text without requiring any other field,
- * number, tail byte or nesting depth to be valid JSON. It follows root member syntax iteratively and skips nested
- * non-identity values without scanning their keys, so malformed non-identity data cannot hide a surviving identity.
- * `traversable` is true only when root member structure was followed end to end; the raw fallback is therefore never
- * applied to readable JSON with unrelated nested metadata.
+ * number, tail byte or nesting depth to be valid JSON. It follows root member syntax iteratively with matching
+ * delimiters and skips nested non-identity values without scanning their keys. `traversable` is true only when the
+ * complete root object (through its matching brace and any trailing whitespace) was consumed and no member was
+ * skipped incompletely; otherwise the caller may try the bounded raw fallback.
  */
 function rootOperationIdsTolerant(text: string): RootIntentScan {
   const ids: string[] = []
@@ -1322,9 +1323,14 @@ function rootOperationIdsTolerant(text: string): RootIntentScan {
   if (text[index] !== "{") return { ids, traversable: false }
   index += 1
   let traversable = false
-  while (index < text.length) {
+  while (index <= text.length) {
     index = skipIntentWhitespace(text, index)
-    if (index >= text.length || text[index] === "}") break
+    if (index >= text.length) break
+    if (text[index] === "}") {
+      index += 1
+      traversable = skipIntentWhitespace(text, index) === text.length
+      break
+    }
     if (text[index] !== '"') break
     const key = parseIntentStringAt(text, index)
     if (!key.ok) break
@@ -1355,16 +1361,21 @@ function rootOperationIdsTolerant(text: string): RootIntentScan {
     }
     if (text[index] === "}") {
       index += 1
-      traversable = true
-      break
-    }
-    if (index >= text.length) {
-      traversable = true
+      traversable = skipIntentWhitespace(text, index) === text.length
       break
     }
     break
   }
   return { ids, traversable }
+}
+
+function isStrictJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -2330,9 +2341,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
               if (row.intent_json === null) continue
               const recovered = rootOperationIdsTolerant(row.intent_json)
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held))
+              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable
               const matches =
                 recoveredMatch ||
-                (!recovered.traversable && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
+                (!rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
               if (matches) candidateMap.set(row.plan_id, row)
             }
           }
