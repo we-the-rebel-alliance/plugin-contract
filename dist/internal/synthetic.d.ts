@@ -258,6 +258,11 @@ export interface SyntheticAdapterBridge {
 }
 /** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
 export declare function cloneSyntheticJson<T>(value: T, what: string): T;
+/** Read the fixture option once from an own data descriptor without invoking own or inherited accessors. */
+export declare function readSyntheticFixtureOption(options: unknown): {
+    readonly fixture: SyntheticProviderFixture | undefined;
+    readonly problem?: string;
+};
 /** True only for uncustomized native promises from this realm; subclass and property-customized promises are rejected without invocation. */
 export declare function isPlainNativePromise(value: unknown): value is Promise<unknown>;
 /** Descriptor-validate and clone host plugin options input before any spread, IPC or schema validation can access nested getters. */

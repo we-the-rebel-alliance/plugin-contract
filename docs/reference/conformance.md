@@ -240,11 +240,13 @@ const report = await runConformance(pluginDir, {
   fields and real-looking string leaves or keys are refused without echoing secrets. Fixture construction reads own data
   descriptors for accounts, profiles, state, inputs, tools and top-level fields before validation, ignoring inherited
   getters and rejecting accessors without invoking them while keeping adapter functions as functions. Valid data is
-  cloned and frozen, and included in the fixture digest. Reserved authority and execution keys (`access`, `accounts`, `allowUntestedHost`,
-  `execution`) are refused at every depth in fixture options, and prototype keys (`__proto__`, `constructor`, `prototype`)
-  and any `toJSON` key are refused for fixture options and MCP status, while ordinary JSON provider state, inputs,
-  profiles and adapter results keep own keys such as these as data without mutating prototypes or running serializers
-  or getters.
+  cloned and frozen, and included in the fixture digest. Every public entry reads the fixture option once from an own
+  data descriptor before any spread, evidence digest, validation or serialization, rejects own or inherited accessors
+  before setup, and reuses that single validated fixture throughout. Reserved authority and execution keys (`access`,
+  `accounts`, `allowUntestedHost`, `execution`) are refused at every depth in fixture options, and prototype keys
+  (`__proto__`, `constructor`, `prototype`) and any `toJSON` key are refused for fixture options and MCP status, while
+  ordinary JSON provider state, inputs, profiles and adapter results keep own keys such as these as data without
+  mutating prototypes or running serializers or getters.
 - `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
   OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
   `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports
@@ -254,8 +256,8 @@ const report = await runConformance(pluginDir, {
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
   child. The parent bridge descriptor-validates and clones returned state, effects, response body and output to plain
-  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only plain, uncustomized
-  native Promises are awaited; Promise subclasses, customized promises, sync adapter returns, custom thenables and
+  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only plain, uncustomised
+  native Promises are awaited; Promise subclasses, customised promises, sync adapter returns, custom thenables and
   `then` accessors are descriptor-checked or rejected without invoking properties. Adapter error `name`, `message` and
   `code` fields are read descriptor-only through the prototype chain with a safe fallback, and adapter errors and
   uncertainty still carry the mutated state and recorded effects as evidence. Provider state is read from its own data
@@ -264,7 +266,8 @@ const report = await runConformance(pluginDir, {
   visible. Host and fixture options are descriptor-validated, including nested account profiles, before merging, IPC or
   schema validation. Omitted
   response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
-  invalid header names or values, and failed response construction stay failures; a request is marked successful only
+  invalid header names or values, bodies supplied with 204/205/304, and failed response construction stay failures;
+  malformed status metadata never echoes its value into errors or requests, and a request is marked successful only
   after the Response is constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`
   with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted

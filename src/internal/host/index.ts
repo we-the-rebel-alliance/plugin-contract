@@ -33,6 +33,7 @@ import {
   cloneSyntheticJson,
   fixtureOptionsProblems,
   isPlainNativePromise,
+  readSyntheticFixtureOption,
   normalizeSyntheticEffect,
   serializeSyntheticFixture,
   SyntheticRuntime,
@@ -1281,6 +1282,17 @@ class RemoteSyntheticView implements SyntheticRuntimeView {
   clearUncertain(): void { void this.control("clearUncertain", []).catch(() => undefined) }
 }
 
+function workerHostOptionsWithoutFixture(options: HostOptions): HostOptions {
+  const result: Record<string, unknown> = {}
+  for (const key of Reflect.ownKeys(options as object)) {
+    if (key === "fixture" || typeof key !== "string") continue
+    const descriptor = Object.getOwnPropertyDescriptor(options as object, key)
+    if (descriptor === undefined || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue
+    result[key] = descriptor.value
+  }
+  return result as unknown as HostOptions
+}
+
 /**
  * Run one host in a fresh disposable worker. The worker owns all environment/fetch/network state; parent-side adapter
  * functions are explicit control messages, and terminating the worker guarantees cleanup on every early failure.
@@ -1295,8 +1307,13 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   } catch (error) {
     return emptyRun(options, undefined, error instanceof Error ? error.message : String(error))
   }
-  if (options.fixture !== undefined) {
-    const spec = syntheticFixtureSpec(options.fixture)
+  const fixtureOption = readSyntheticFixtureOption(options)
+  if (fixtureOption.problem !== undefined) {
+    return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_INVALID: ${fixtureOption.problem}. Next step: pass syntheticProviderFixture(...) as an own data fixture option.`)
+  }
+  const fixture = fixtureOption.fixture
+  if (fixture !== undefined) {
+    const spec = syntheticFixtureSpec(fixture)
     if (spec === undefined) {
       return emptyRun(options, undefined, "SYNTHETIC_FIXTURE_UNTRUSTED: the synthetic provider fixture was not created by syntheticProviderFixture. Next step: pass the factory's return value.")
     }
@@ -1313,7 +1330,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
         return emptyRun(options, undefined, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`)
       }
     }
-    const bundle = serializeSyntheticFixture(options.fixture)
+    const bundle = serializeSyntheticFixture(fixture)
     serialized = bundle.serialized
     adapters = bundle.adapters
   }
@@ -1323,8 +1340,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   } catch (error) {
     return emptyRun(options, undefined, error instanceof Error ? error.message : String(error))
   }
-  const { fixture: _fixture, ...restWorkerOptions } = options
-  void _fixture
+  const restWorkerOptions = workerHostOptionsWithoutFixture(options)
   const workerOptions = safeHostOptions === undefined ? restWorkerOptions : { ...restWorkerOptions, options: safeHostOptions }
   const init: HostWorkerInit = { options: workerOptions, ...(serialized === undefined ? {} : { synthetic: serialized }) }
   let workspace: WorkerWorkspace | undefined

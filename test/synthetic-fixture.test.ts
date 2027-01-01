@@ -1347,6 +1347,55 @@ describe("the trusted synthetic provider fixture", () => {
     mkdirSync(isolatedTmp)
     const previousTmp = process.env["TMPDIR"]
     process.env["TMPDIR"] = isolatedTmp
+    const emitter = EventEmitter.prototype as unknown as {
+      on: (this: EventEmitter, event: string | symbol, listener: (...args: unknown[]) => void) => EventEmitter
+    }
+    const originalOn = emitter.on
+    let injected = false
+    let run: Awaited<ReturnType<typeof createHost>> | undefined
+    try {
+      emitter.on = function (this: EventEmitter, event: string | symbol, listener: (...args: unknown[]) => void) {
+        if (!injected && event === "message" && this instanceof ChildProcess) {
+          const worker = this as ChildProcess & { send: (message: unknown, ...sendArgs: unknown[]) => boolean }
+          const originalWorkerSend = worker.send
+          worker.send = function (message: unknown, ...sendArgs: unknown[]): boolean {
+            const type = typeof message === "object" && message !== null ? (message as { readonly type?: unknown }).type : undefined
+            if (!injected && type === "init") {
+              injected = true
+              throw new Error("injected synchronous init send failure")
+            }
+            return Reflect.apply(originalWorkerSend, worker, [message, ...sendArgs]) as boolean
+          }
+        }
+        return Reflect.apply(originalOn, this, [event, listener]) as EventEmitter
+      }
+      const directory = copyOf(fixtureDirectory)
+      run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: { access: "all" },
+      })
+      assert.equal(injected, true, "the init send failed synchronously with valid options")
+      assert.match(run.failure ?? "", /sending init.*failed|could not be initialized|init/)
+      await run.close()
+      const deadline = Date.now() + 2_000
+      while (Date.now() < deadline && readdirSync(isolatedTmp).length > 0) await new Promise((done) => setTimeout(done, 25))
+      assert.deepEqual(readdirSync(isolatedTmp), [], "the killed live child's workspace was cleaned after exit")
+    } finally {
+      await run?.close()
+      emitter.on = originalOn
+      if (previousTmp === undefined) delete process.env["TMPDIR"]
+      else process.env["TMPDIR"] = previousTmp
+    }
+  })
+
+  test("host options cycles are rejected before worker initialization", { skip: skipHost, timeout: 60_000 }, async () => {
+    const isolatedTmp = join(scratch, "cycle-reject-tmp")
+    mkdirSync(isolatedTmp)
+    const previousTmp = process.env["TMPDIR"]
+    process.env["TMPDIR"] = isolatedTmp
     try {
       const directory = copyOf(fixtureDirectory)
       const circular: Record<string, unknown> = { access: "all" }
@@ -1358,11 +1407,9 @@ describe("the trusted synthetic provider fixture", () => {
         manifest: manifestOf(directory),
         options: circular,
       })
-      assert.match(run.failure ?? "", /could not be initialized|init/)
+      assert.match(run.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: host options.*must not contain a cycle/)
+      assert.deepEqual(readdirSync(isolatedTmp), [], "cycle rejection starts no worker workspace")
       await run.close()
-      const deadline = Date.now() + 2_000
-      while (Date.now() < deadline && readdirSync(isolatedTmp).length > 0) await new Promise((done) => setTimeout(done, 25))
-      assert.deepEqual(readdirSync(isolatedTmp), [], "the killed live child's workspace was cleaned after exit")
     } finally {
       if (previousTmp === undefined) delete process.env["TMPDIR"]
       else process.env["TMPDIR"] = previousTmp
@@ -2311,9 +2358,11 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
   test("public createHost defaults fetch status only when omitted and rejects present invalid status descriptors", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
-    const cases = ["omitted", "ok", "missing-sync", "missing-async", "missing-null-prototype", "getter", "setter", "void-accessor", "hidden", "null", "array", "number-string", "body-key"] as const
+    const cases = ["omitted", "ok", "missing-sync", "missing-async", "missing-null-prototype", "getter", "setter", "void-accessor", "hidden", "null", "array", "number-string", "body-key", "secret-status", "large-number", "body-with-204"] as const
     let trial: (typeof cases)[number] = "omitted"
     let invoked = 0
+    const secretStatus = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+    const largeStatus = 731240985
     const fixture = syntheticProviderFixture({
       plugin: "fixture",
       accounts: [
@@ -2356,6 +2405,12 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
             return { status: "200", body } as never
           case "body-key":
             return { body: { ...body, status: "open" } } as never
+          case "secret-status":
+            return { status: secretStatus, body } as never
+          case "large-number":
+            return { status: largeStatus, body } as never
+          case "body-with-204":
+            return { status: 204, body } as never
           default:
             throw new Error("unknown case")
         }
@@ -2374,6 +2429,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         invoked = 0
         await synthetic!.resetState()
         const effectsBefore = synthetic!.effects.length
+        const requestsBefore = synthetic!.requests.length
         const reply = await run.call("ask_read", { account: "work" }, { rules })
         const delta = synthetic!.effects.slice(effectsBefore)
         const valid = ["omitted", "ok", "body-key"].includes(current)
@@ -2382,6 +2438,15 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         assert.equal(delta[0]?.target, "P1", `${current}: effect target`)
         assert.equal(invoked, 0, `${current}: status accessors/coercion never run`)
         assert.equal(reply.ok, valid, `${current}: expected reply ok=${String(valid)}, got ${JSON.stringify(reply)}`)
+        const exposedStatus = JSON.stringify({ reply, requests: synthetic!.requests.slice(requestsBefore), providerErrors: synthetic!.providerErrors })
+        assert.equal(exposedStatus.includes(secretStatus), false, `${current}: malformed status marker never echoes`)
+        assert.equal(exposedStatus.includes(String(largeStatus)), false, `${current}: malformed status number never echoes`)
+        if (current === "body-with-204") {
+          const requests = synthetic!.requests.slice(requestsBefore)
+          assert.equal(requests.length, 1, "204 with body reports exactly one provider attempt")
+          assert.equal(requests.filter((entry) => entry.ok).length, 0, "204 with body records zero successful requests")
+          assert.equal(requests[0]?.ok, false)
+        }
         if (valid) {
           const output = reply.ok ? (reply.output as { id?: unknown; status?: unknown }) : undefined
           assert.equal(output?.id, "P1", `${current}: body output intact`)
@@ -2917,6 +2982,124 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       assert.equal(inheritedGetter.synthetic, undefined)
     } finally {
       await inheritedGetter.close()
+    }
+  })
+
+  test("public entry points read the fixture option from one own data descriptor and fail before setup without invoking getters", { skip: skipHost, timeout: 120_000 }, async () => {
+    const directory = copyOf(providerDirectory)
+    const entry = join(directory, "index.js")
+    const marker = join(directory, "setup.marker")
+    const source = readFileSync(entry, "utf8")
+      .replace('import { readFileSync } from "node:fs"', 'import { appendFileSync, readFileSync } from "node:fs"')
+      .replace("    assertHost(context, manifest)\n", `    assertHost(context, manifest)\n    appendFileSync(${JSON.stringify(marker)}, "setup\\n")\n`)
+    writeFileSync(entry, source)
+    const manifest = manifestOf(directory)
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { applied: null },
+    })
+    let ownGets = 0
+    const ownGetterOptions: Record<string, unknown> = {}
+    Object.defineProperty(ownGetterOptions, "fixture", {
+      enumerable: true,
+      get() {
+        ownGets += 1
+        return fixture
+      },
+    })
+    const t1Findings = await t1(directory, "2.6.7", ownGetterOptions as never)
+    const t1Finding = t1Findings.find((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error")
+    assert.ok(t1Finding, t1Findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(t1Finding?.message ?? "", /fixture option must be an own data property/)
+    assert.equal(ownGets, 0, "t1 never invoked the fixture getter")
+    assert.equal(existsSync(marker), false, "t1 failed before plugin setup")
+
+    const reportOptions: Record<string, unknown> = {
+      hosts: [],
+      evidence: { archiveDigest: "sha256:short", ciRun: "bad\nrun" },
+    }
+    Object.defineProperty(reportOptions, "fixture", {
+      enumerable: true,
+      get() {
+        ownGets += 1
+        return fixture
+      },
+    })
+    const report = await runConformance(directory, reportOptions as never)
+    assert.equal(report.ok, false)
+    assert.ok(report.findings.some((finding) => finding.id === "evidence.archiveDigest"), "prior metadata findings stay visible")
+    assert.ok(report.findings.some((finding) => finding.id === "evidence.ciRun"), "prior metadata findings stay visible")
+    const reportFixture = report.findings.find((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error")
+    assert.ok(reportFixture, report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(reportFixture?.message ?? "", /fixture option must be an own data property/)
+    assert.ok((report.evidence ?? []).some((item) => item.check === "T1.synthetic-fixture" && item.probe === "validation" && item.status === "failed" && item.cause === "fixture-invalid"))
+    assert.equal(ownGets, 0, "runConformance never invoked the fixture getter")
+    assert.equal(existsSync(marker), false, "runConformance failed before plugin setup")
+
+    let inheritedGets = 0
+    const inheritedOptions = Object.assign(Object.create({ get fixture() { inheritedGets += 1; return fixture } }), { hosts: [] })
+    const inheritedT1 = await t1(directory, "2.6.7", inheritedOptions as never)
+    assert.ok(inheritedT1.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error"))
+    assert.equal(inheritedGets, 0, "t1 never invoked an inherited fixture getter")
+    assert.equal(existsSync(marker), false)
+    const inheritedReport = await runConformance(directory, inheritedOptions as never)
+    assert.equal(inheritedReport.ok, false)
+    assert.ok(inheritedReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error"))
+    assert.equal(inheritedGets, 0, "runConformance never invoked an inherited fixture getter")
+    assert.equal(existsSync(marker), false)
+
+    let createGets = 0
+    const createOwn = { version: "2.6.7", directory, pluginId: "fixture", manifest }
+    Object.defineProperty(createOwn, "fixture", {
+      enumerable: true,
+      get() {
+        createGets += 1
+        return fixture
+      },
+    })
+    const ownRun = await createPublicHost(createOwn as never)
+    try {
+      assert.match(ownRun.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the fixture option must be an own data property/)
+      assert.equal(createGets, 0, "createHost never invoked the fixture getter")
+      assert.equal(ownRun.synthetic, undefined)
+      assert.equal(existsSync(marker), false, "createHost failed before plugin setup")
+    } finally {
+      await ownRun.close()
+    }
+    const createInherited = Object.assign(Object.create({ get fixture() { inheritedGets += 1; return fixture } }), {
+      version: "2.6.7",
+      directory,
+      pluginId: "fixture",
+      manifest,
+    })
+    const inheritedRun = await createPublicHost(createInherited as never)
+    try {
+      assert.match(inheritedRun.failure ?? "", /SYNTHETIC_FIXTURE_INVALID: the fixture option must be an own data property/)
+      assert.equal(inheritedGets, 0, "createHost never invoked an inherited fixture getter")
+      assert.equal(inheritedRun.synthetic, undefined)
+      assert.equal(existsSync(marker), false)
+    } finally {
+      await inheritedRun.close()
+    }
+
+    let successFixtureGets = 0
+    const successTarget = { version: "2.6.7", directory, pluginId: "fixture", manifest, fixture }
+    const successOptions = new Proxy(successTarget, {
+      get(target, key, receiver) {
+        if (key === "fixture") successFixtureGets += 1
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const successRun = await createPublicHost(successOptions)
+    try {
+      assert.equal(successRun.failure, undefined, successRun.failure ?? "")
+      assert.equal(successFixtureGets, 0, "createHost success path never re-reads options.fixture after descriptor validation")
+    } finally {
+      await successRun.close()
     }
   })
 

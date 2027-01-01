@@ -9,7 +9,7 @@
  * committed file carries an app name, a `main` link or a secret, the package is private and publishes to no registry,
  * every local `SHA256SUMS` names bare files, and the kit is not in a runtime build.
  */
-import type { SyntheticProviderFixture } from "../internal/synthetic.ts"
+import { readSyntheticFixtureOption, type SyntheticProviderFixture } from "../internal/synthetic.ts"
 import { bundledFindings } from "./bundled.ts"
 import { contractLinkFindings } from "./contract-links.ts"
 import { missingDocFiles } from "./docs.ts"
@@ -24,22 +24,34 @@ import { hasError, sortFindings } from "./types.ts"
 
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
 export async function checkPluginDetailed(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined; readonly evidence?: EvidenceOptions | undefined } = {}): Promise<{ readonly findings: Finding[]; readonly unproven: readonly UnprovenCheck[]; readonly evidence: readonly ProbeEvidence[] }> {
+  const fixtureOption = readSyntheticFixtureOption(options)
+  const fixtureValue = fixtureOption.problem === undefined ? fixtureOption.fixture : undefined
   const plugin = readPlugin(context.dir)
   const hosts = options.hosts === undefined || options.hosts.length === 0 ? [] : [...options.hosts]
   const findings: Finding[] = []
   const unproven: UnprovenCheck[] = []
   const evidence: ProbeEvidence[] = []
   try {
-    const runner = await context.conformance()
-    const report = await runner.runConformance(context.dir, {
-      ...(hosts.length === 0 ? {} : { hosts }),
-      ...(options.entry === undefined ? {} : { entry: options.entry }),
-      ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
-      ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
-    })
-    findings.push(...report.findings)
-    unproven.push(...(report.unproven ?? []))
-    evidence.push(...(report.evidence ?? []))
+    if (fixtureOption.problem !== undefined) {
+      findings.push({
+        id: "T1.synthetic-fixture",
+        level: "error",
+        message: fixtureOption.problem,
+        path: "fixtures/conformance.json",
+        fix: "Pass syntheticProviderFixture(...) as the own data fixture option.",
+      })
+    } else {
+      const runner = await context.conformance()
+      const report = await runner.runConformance(context.dir, {
+        ...(hosts.length === 0 ? {} : { hosts }),
+        ...(options.entry === undefined ? {} : { entry: options.entry }),
+        ...(fixtureValue === undefined ? {} : { fixture: fixtureValue }),
+        ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
+      })
+      findings.push(...report.findings)
+      unproven.push(...(report.unproven ?? []))
+      evidence.push(...(report.evidence ?? []))
+    }
   } catch (error) {
     findings.push({
       id: "KIT_CONFORMANCE",

@@ -3067,6 +3067,30 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
 function cloneSyntheticJson(value, what) {
   return cloneJson(value, what, false, true);
 }
+function readSyntheticFixtureOption(options) {
+  if (typeof options !== "object" || options === null) return { fixture: void 0 };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(options, "fixture");
+  } catch {
+    return { fixture: void 0, problem: "the fixture option must be an own data property and could not be read safely" };
+  }
+  if (descriptor === void 0) {
+    let inherited = false;
+    try {
+      inherited = "fixture" in options;
+    } catch {
+      inherited = true;
+    }
+    if (inherited) return { fixture: void 0, problem: "the fixture option must be an own data property, not an inherited property or accessor" };
+    return { fixture: void 0 };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    return { fixture: void 0, problem: "the fixture option must be an own data property, not a getter or setter" };
+  }
+  const fixture = descriptor.value;
+  return fixture === void 0 ? { fixture: void 0 } : { fixture };
+}
 function isPlainNativePromise(value) {
   if (!isPromise(value)) return false;
   try {
@@ -4029,6 +4053,16 @@ var RemoteSyntheticView = class {
     void this.control("clearUncertain", []).catch(() => void 0);
   }
 };
+function workerHostOptionsWithoutFixture(options) {
+  const result = {};
+  for (const key of Reflect.ownKeys(options)) {
+    if (key === "fixture" || typeof key !== "string") continue;
+    const descriptor = Object.getOwnPropertyDescriptor(options, key);
+    if (descriptor === void 0 || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue;
+    result[key] = descriptor.value;
+  }
+  return result;
+}
 async function createHost(options) {
   let serialized;
   let adapters = {};
@@ -4039,8 +4073,13 @@ async function createHost(options) {
   } catch (error2) {
     return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
   }
-  if (options.fixture !== void 0) {
-    const spec = syntheticFixtureSpec(options.fixture);
+  const fixtureOption = readSyntheticFixtureOption(options);
+  if (fixtureOption.problem !== void 0) {
+    return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: ${fixtureOption.problem}. Next step: pass syntheticProviderFixture(...) as an own data fixture option.`);
+  }
+  const fixture = fixtureOption.fixture;
+  if (fixture !== void 0) {
+    const spec = syntheticFixtureSpec(fixture);
     if (spec === void 0) {
       return emptyRun(options, void 0, "SYNTHETIC_FIXTURE_UNTRUSTED: the synthetic provider fixture was not created by syntheticProviderFixture. Next step: pass the factory's return value.");
     }
@@ -4057,7 +4096,7 @@ async function createHost(options) {
         return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
       }
     }
-    const bundle = serializeSyntheticFixture(options.fixture);
+    const bundle = serializeSyntheticFixture(fixture);
     serialized = bundle.serialized;
     adapters = bundle.adapters;
   }
@@ -4067,8 +4106,7 @@ async function createHost(options) {
   } catch (error2) {
     return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
   }
-  const { fixture: _fixture, ...restWorkerOptions } = options;
-  void _fixture;
+  const restWorkerOptions = workerHostOptionsWithoutFixture(options);
   const workerOptions = safeHostOptions === void 0 ? restWorkerOptions : { ...restWorkerOptions, options: safeHostOptions };
   const init = { options: workerOptions, ...serialized === void 0 ? {} : { synthetic: serialized } };
   let workspace;
@@ -19282,8 +19320,9 @@ function isUnprovenPlanFailure(answer) {
   return answer.code === "PERMISSION_DENIED" && UNPROVEN_PLAN_OPTIONS_PATTERN.test(answer.message ?? "");
 }
 async function inspectHost(directory, manifest, host, options = {}) {
-  const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
-  const fixture = options.fixture;
+  const fixtureOption = readSyntheticFixtureOption(options);
+  const fixtureProblem = fixtureOption.problem !== void 0 ? error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." }) : syntheticFixtureProblem(manifest, fixtureOption.fixture);
+  const fixture = fixtureOption.problem !== void 0 ? void 0 : fixtureOption.fixture;
   const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
   const aliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
   const profiles = fixture !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}])) : Object.fromEntries(aliases.map((alias) => [alias, {}]));
@@ -21879,15 +21918,20 @@ function emptyFixtureAccountsFinding(manifest, fixture) {
 }
 async function t1(pluginDir, host, options = {}) {
   const directory = resolve4(pluginDir);
+  const fixtureOption = readSyntheticFixtureOption(options);
   const installed = readInstalledManifest(directory);
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }));
   if (options.entry !== void 0) {
     const entryProblem = entryOptionProblem(directory, options.entry);
     if (entryProblem !== void 0) return [entryProblem];
   }
-  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture);
+  if (fixtureOption.problem !== void 0) {
+    return [error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." })];
+  }
+  const fixtureValue = fixtureOption.fixture;
+  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, fixtureValue);
   if (suppliedFixtureProblem !== void 0) return [suppliedFixtureProblem];
-  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, options.fixture);
+  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, fixtureValue);
   if (accountsProblem !== void 0) return [accountsProblem];
   const read = readFixture(directory).fixture;
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
@@ -21901,7 +21945,7 @@ async function t1(pluginDir, host, options = {}) {
       ...read?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: read.accounts.cursors[0] },
       ...read?.rpc?.inputs === void 0 ? {} : { inputs: read.rpc.inputs },
       ...read?.principals === void 0 ? {} : { principals: read.principals },
-      ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+      ...fixtureValue === void 0 ? {} : { fixture: fixtureValue },
       ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry }
     }),
     ...await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {}),
@@ -21910,6 +21954,7 @@ async function t1(pluginDir, host, options = {}) {
 }
 async function runConformance(pluginDir, options = {}) {
   const directory = resolve4(pluginDir);
+  const fixtureOption = readSyntheticFixtureOption(options);
   const installed = readInstalledManifest(directory);
   if (!installed.ok) {
     return { ok: false, findings: installed.problems.map((problem) => error("manifest.invalid", problem, { path: "package.json", fix: "Fix capabilities in package.json." })) };
@@ -21937,21 +21982,27 @@ async function runConformance(pluginDir, options = {}) {
       })
     );
   }
+  const fixtureValue = fixtureOption.problem === void 0 ? fixtureOption.fixture : void 0;
   const evidence2 = new EvidenceCollector({
-    fixture: options.fixture,
+    fixture: fixtureValue,
     directory,
     options: {
       ...archiveDigestValid ? { archiveDigest: options.evidence?.archiveDigest } : {},
       ...ciRunValid ? { ciRun: options.evidence?.ciRun } : {}
     }
   });
-  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
+  if (fixtureOption.problem !== void 0) {
+    findings.push(error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." }));
+    evidence2.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureOption.problem });
+    return { ok: false, findings, unproven: [], evidence: evidence2.entries };
+  }
+  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, fixtureValue);
   if (suppliedFixtureProblem !== void 0) {
     findings.push(suppliedFixtureProblem);
     evidence2.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message });
     return { ok: false, findings, unproven: [], evidence: evidence2.entries };
   }
-  const accountsProblem = emptyFixtureAccountsFinding(manifest, options.fixture);
+  const accountsProblem = emptyFixtureAccountsFinding(manifest, fixtureValue);
   if (accountsProblem !== void 0) {
     findings.push(accountsProblem);
     evidence2.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsProblem.message });
@@ -22063,9 +22114,9 @@ async function runConformance(pluginDir, options = {}) {
     if (!identityRefused) {
       for (const host of hosts) {
         let capturedCursors;
-        const spec = options.fixture === void 0 ? void 0 : syntheticFixtureSpec(options.fixture);
-        const hostAliases = options.fixture !== void 0 ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases;
-        const hostInputs = options.fixture !== void 0 ? spec?.inputs ?? {} : fixture?.rpc?.inputs ?? {};
+        const spec = fixtureValue === void 0 ? void 0 : syntheticFixtureSpec(fixtureValue);
+        const hostAliases = fixtureValue !== void 0 ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases;
+        const hostInputs = fixtureValue !== void 0 ? spec?.inputs ?? {} : fixture?.rpc?.inputs ?? {};
         const inspection = await inspectHost(directory, manifest, host, {
           ...aliases.length === 0 ? {} : { accounts: aliases },
           ...fixture?.accounts?.real === true ? { realAccounts: true } : {},
@@ -22073,7 +22124,7 @@ async function runConformance(pluginDir, options = {}) {
           ...fixture?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: fixture.accounts.cursors[0] },
           ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs },
           ...fixture?.principals === void 0 ? {} : { principals: fixture.principals },
-          ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+          ...fixtureValue === void 0 ? {} : { fixture: fixtureValue },
           ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry },
           evidence: evidence2,
           beforeClose: async (run, runFindings) => {
@@ -22082,7 +22133,7 @@ async function runConformance(pluginDir, options = {}) {
             }
             cursorChecked = true;
             capturedCursors = await captureEventCursors(manifest, run, hostInputs, hostAliases, {
-              hasFixture: options.fixture !== void 0,
+              hasFixture: fixtureValue !== void 0,
               unproven,
               evidence: evidence2
             });
@@ -22096,7 +22147,7 @@ async function runConformance(pluginDir, options = {}) {
           findings.push(...capturedCursors.findings);
           for (const check of capturedCursors.checks) checks.add(check);
           if (capturedCursors.captured.length > 0) {
-            const hostProfiles = options.fixture !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}])) : Object.fromEntries(hostAliases.map((alias) => [alias, {}]));
+            const hostProfiles = fixtureValue !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}])) : Object.fromEntries(hostAliases.map((alias) => [alias, {}]));
             const hostPluginOptions = { access: "all", ...hostAliases.length === 0 ? {} : { accounts: hostProfiles } };
             const replay = await replayEventCursors(
               manifest,
@@ -22107,10 +22158,10 @@ async function runConformance(pluginDir, options = {}) {
                 version: host,
                 pluginId: manifest.plugin.name,
                 manifest,
-                ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+                ...fixtureValue === void 0 ? {} : { fixture: fixtureValue },
                 options: hostPluginOptions
               }),
-              { hasFixture: options.fixture !== void 0, unproven, evidence: evidence2 }
+              { hasFixture: fixtureValue !== void 0, unproven, evidence: evidence2 }
             );
             findings.push(...replay.findings);
           }
@@ -22120,7 +22171,7 @@ async function runConformance(pluginDir, options = {}) {
         findings.push(
           ...await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
             ...aliases.length === 0 ? {} : { accounts: aliases },
-            ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+            ...fixtureValue === void 0 ? {} : { fixture: fixtureValue },
             ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry }
           })
         );
@@ -22141,11 +22192,12 @@ async function runConformance(pluginDir, options = {}) {
   const missingUnproven = unproven.filter(
     (entry) => !evidence2.entries.some((recorded) => recorded.check === entry.id && (entry.path === void 0 || recorded.path === entry.path))
   );
-  recordUnprovenEvidence(evidence2, missingUnproven, options.fixture !== void 0);
+  recordUnprovenEvidence(evidence2, missingUnproven, fixtureValue !== void 0);
   return { ok: isOk(findings), unproven, findings, evidence: evidence2.entries, ...checks.size === 0 ? {} : { checks: [...checks] } };
 }
 
 export {
+  readSyntheticFixtureOption,
   syntheticProviderFixture,
   isTrustedSyntheticFixture,
   waitForActivation,

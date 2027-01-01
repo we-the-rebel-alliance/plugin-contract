@@ -25649,9 +25649,9 @@ ${body}`;
     const status = statusDescriptor === void 0 ? 200 : statusAccessor ? void 0 : statusDescriptor.value;
     const statusExplicitUndefined = statusDescriptor !== void 0 && !statusAccessor && statusDescriptor.value === void 0;
     if (statusDescriptor !== void 0 && (statusAccessor || statusExplicitUndefined || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599)) {
-      const shown = statusAccessor ? "accessor" : statusExplicitUndefined ? "undefined" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status;
-      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url2}. Next step: return an HTTP 200-599 status.`);
-      this.providerErrors.push(`invalid synthetic fetch status ${shown}`);
+      const shown = statusAccessor ? "an accessor" : statusExplicitUndefined ? "undefined" : status === null ? "null" : Array.isArray(status) ? "an array" : typeof status === "string" ? "a string" : typeof status === "number" ? "a number" : typeof status;
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status metadata (${shown}) for ${url2}. Next step: return an HTTP 200-599 status.`);
+      this.providerErrors.push(`invalid synthetic fetch status metadata (${shown})`);
       return fail2(invalidStatus);
     }
     const headersDescriptor = Object.getOwnPropertyDescriptor(raw, "headers");
@@ -25674,13 +25674,26 @@ ${body}`;
         responseHeaders[key] = value;
       }
     }
+    const bodyDescriptor = Object.getOwnPropertyDescriptor(raw, "body");
+    const bodyAccessor = bodyDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(bodyDescriptor, "value");
+    if (bodyAccessor) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body accessor for ${url2}. Next step: return a plain JSON body value or omit body.`);
+      this.providerErrors.push(`invalid synthetic fetch body for ${url2}`);
+      return fail2(invalidBody);
+    }
+    const bodyValue = bodyDescriptor !== void 0 && !bodyAccessor ? bodyDescriptor.value : void 0;
+    if ((status === 204 || status === 205 || status === 304) && bodyValue !== void 0 && bodyValue !== null) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body for status ${status} at ${url2}. Next step: omit body for 204, 205 and 304 responses.`);
+      this.providerErrors.push(`invalid synthetic fetch response body for ${url2}`);
+      return fail2(invalidBody);
+    }
     let responseBody = null;
-    if (raw.body !== void 0 && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
-      if (typeof raw.body === "string") responseBody = raw.body;
+    if (bodyValue !== void 0 && bodyValue !== null && status !== 204 && status !== 205 && status !== 304) {
+      if (typeof bodyValue === "string") responseBody = bodyValue;
       else {
         let body2;
         try {
-          body2 = cloneJson(raw.body, "provider response body");
+          body2 = cloneJson(bodyValue, "provider response body");
         } catch (error2) {
           return fail2(error2);
         }

@@ -394,6 +394,32 @@ export function cloneSyntheticJson<T>(value: T, what: string): T {
   return cloneJson(value, what, false, true)
 }
 
+/** Read the fixture option once from an own data descriptor without invoking own or inherited accessors. */
+export function readSyntheticFixtureOption(options: unknown): { readonly fixture: SyntheticProviderFixture | undefined; readonly problem?: string } {
+  if (typeof options !== "object" || options === null) return { fixture: undefined }
+  let descriptor: PropertyDescriptor | undefined
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(options, "fixture")
+  } catch {
+    return { fixture: undefined, problem: "the fixture option must be an own data property and could not be read safely" }
+  }
+  if (descriptor === undefined) {
+    let inherited = false
+    try {
+      inherited = "fixture" in options
+    } catch {
+      inherited = true
+    }
+    if (inherited) return { fixture: undefined, problem: "the fixture option must be an own data property, not an inherited property or accessor" }
+    return { fixture: undefined }
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    return { fixture: undefined, problem: "the fixture option must be an own data property, not a getter or setter" }
+  }
+  const fixture = descriptor.value
+  return fixture === undefined ? { fixture: undefined } : { fixture: fixture as SyntheticProviderFixture }
+}
+
 /** True only for uncustomized native promises from this realm; subclass and property-customized promises are rejected without invocation. */
 export function isPlainNativePromise(value: unknown): value is Promise<unknown> {
   if (!isPromise(value)) return false
@@ -1243,9 +1269,21 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     const status = statusDescriptor === undefined ? 200 : statusAccessor ? undefined : statusDescriptor.value
     const statusExplicitUndefined = statusDescriptor !== undefined && !statusAccessor && statusDescriptor.value === undefined
     if (statusDescriptor !== undefined && (statusAccessor || statusExplicitUndefined || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599)) {
-      const shown = statusAccessor ? "accessor" : statusExplicitUndefined ? "undefined" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status
-      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url}. Next step: return an HTTP 200-599 status.`)
-      this.providerErrors.push(`invalid synthetic fetch status ${shown}`)
+      const shown = statusAccessor
+        ? "an accessor"
+        : statusExplicitUndefined
+          ? "undefined"
+          : status === null
+            ? "null"
+            : Array.isArray(status)
+              ? "an array"
+              : typeof status === "string"
+                ? "a string"
+                : typeof status === "number"
+                  ? "a number"
+                  : typeof status
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status metadata (${shown}) for ${url}. Next step: return an HTTP 200-599 status.`)
+      this.providerErrors.push(`invalid synthetic fetch status metadata (${shown})`)
       return fail(invalidStatus)
     }
     const headersDescriptor = Object.getOwnPropertyDescriptor(raw, "headers")
@@ -1268,13 +1306,26 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
         responseHeaders[key] = value
       }
     }
+    const bodyDescriptor = Object.getOwnPropertyDescriptor(raw, "body")
+    const bodyAccessor = bodyDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(bodyDescriptor, "value")
+    if (bodyAccessor) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body accessor for ${url}. Next step: return a plain JSON body value or omit body.`)
+      this.providerErrors.push(`invalid synthetic fetch body for ${url}`)
+      return fail(invalidBody)
+    }
+    const bodyValue = bodyDescriptor !== undefined && !bodyAccessor ? bodyDescriptor.value : undefined
+    if ((status === 204 || status === 205 || status === 304) && bodyValue !== undefined && bodyValue !== null) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body for status ${status} at ${url}. Next step: omit body for 204, 205 and 304 responses.`)
+      this.providerErrors.push(`invalid synthetic fetch response body for ${url}`)
+      return fail(invalidBody)
+    }
     let responseBody: string | null = null
-    if (raw.body !== undefined && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
-      if (typeof raw.body === "string") responseBody = raw.body
+    if (bodyValue !== undefined && bodyValue !== null && status !== 204 && status !== 205 && status !== 304) {
+      if (typeof bodyValue === "string") responseBody = bodyValue
       else {
         let body: unknown
         try {
-          body = cloneJson(raw.body, "provider response body")
+          body = cloneJson(bodyValue, "provider response body")
         } catch (error) {
           return fail(error)
         }

@@ -29,7 +29,7 @@ import { effectForMethod, evaluate, isMutatingMethod, serverOf, sessionRules, to
 import { isMcpSpending } from "../../access/rules.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
-import { syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
+import { readSyntheticFixtureOption, syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
 import type { RecordedPrincipalCase } from "./fixture.ts"
 import { principalCaseFindings } from "./principals.ts"
 import { error, recordUnproven, warning, type Finding, type UnprovenCheck } from "./report.ts"
@@ -104,8 +104,12 @@ export interface HostInspectOptions {
 
 /** Every T1 finding for one host, and the real run when it happened. */
 export async function inspectHost(directory: string, manifest: Manifest, host: string, options: HostInspectOptions = {}): Promise<HostInspection> {
-  const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
-  const fixture = options.fixture as SyntheticProviderFixture | undefined
+  const fixtureOption = readSyntheticFixtureOption(options)
+  const fixtureProblem =
+    fixtureOption.problem !== undefined
+      ? error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." })
+      : syntheticFixtureProblem(manifest, fixtureOption.fixture)
+  const fixture = fixtureOption.problem !== undefined ? undefined : (fixtureOption.fixture as SyntheticProviderFixture | undefined)
   const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
   const aliases = fixture !== undefined ? (spec?.accounts ?? []).map((account) => account.alias) : (options.accounts ?? [])
   const profiles =

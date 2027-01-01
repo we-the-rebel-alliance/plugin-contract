@@ -23,7 +23,7 @@ import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { hostInRange, readInstalledManifest, type Manifest } from "./manifest.ts"
 import { createHost } from "./internal/host/index.ts"
-import { syntheticFixtureSpec, type SyntheticProviderFixture } from "./internal/synthetic.ts"
+import { readSyntheticFixtureOption, syntheticFixtureSpec, type SyntheticProviderFixture } from "./internal/synthetic.ts"
 import { accountFindings } from "./internal/conformance/accounts.ts"
 import { actionFindings } from "./internal/conformance/actions.ts"
 import { declarationFindings, optionsFindings } from "./internal/conformance/declaration.ts"
@@ -176,15 +176,20 @@ function emptyFixtureAccountsFinding(manifest: Manifest, fixture: SyntheticProvi
  */
 export async function t1(pluginDir: string, host: string, options: { readonly fixture?: SyntheticProviderFixture | undefined; readonly entry?: string | undefined } = {}): Promise<Finding[]> {
   const directory = resolve(pluginDir)
+  const fixtureOption = readSyntheticFixtureOption(options)
   const installed = readInstalledManifest(directory)
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }))
   if (options.entry !== undefined) {
     const entryProblem = entryOptionProblem(directory, options.entry)
     if (entryProblem !== undefined) return [entryProblem]
   }
-  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, options.fixture)
+  if (fixtureOption.problem !== undefined) {
+    return [error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." })]
+  }
+  const fixtureValue = fixtureOption.fixture
+  const suppliedFixtureProblem = syntheticFixtureProblem(installed.value.manifest, fixtureValue)
   if (suppliedFixtureProblem !== undefined) return [suppliedFixtureProblem]
-  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, options.fixture)
+  const accountsProblem = emptyFixtureAccountsFinding(installed.value.manifest, fixtureValue)
   if (accountsProblem !== undefined) return [accountsProblem]
   const read = readFixture(directory).fixture
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
@@ -201,7 +206,7 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
       ...(read?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: read.accounts.cursors[0] }),
       ...(read?.rpc?.inputs === undefined ? {} : { inputs: read.rpc.inputs }),
       ...(read?.principals === undefined ? {} : { principals: read.principals }),
-      ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+      ...(fixtureValue === undefined ? {} : { fixture: fixtureValue }),
       ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
     })),
     ...(await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {})),
@@ -216,6 +221,7 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
  */
 export async function runConformance(pluginDir: string, options: ConformanceOptions = {}): Promise<ConformanceReport> {
   const directory = resolve(pluginDir)
+  const fixtureOption = readSyntheticFixtureOption(options)
   const installed = readInstalledManifest(directory)
   if (!installed.ok) {
     return { ok: false, findings: installed.problems.map((problem) => error("manifest.invalid", problem, { path: "package.json", fix: "Fix capabilities in package.json." })) }
@@ -243,21 +249,27 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
       }),
     )
   }
+  const fixtureValue = fixtureOption.problem === undefined ? fixtureOption.fixture : undefined
   const evidence = new EvidenceCollector({
-    fixture: options.fixture,
+    fixture: fixtureValue,
     directory,
     options: {
       ...(archiveDigestValid ? { archiveDigest: options.evidence?.archiveDigest } : {}),
       ...(ciRunValid ? { ciRun: options.evidence?.ciRun } : {}),
     },
   })
-  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
+  if (fixtureOption.problem !== undefined) {
+    findings.push(error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." }))
+    evidence.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureOption.problem })
+    return { ok: false, findings, unproven: [], evidence: evidence.entries }
+  }
+  const suppliedFixtureProblem = syntheticFixtureProblem(manifest, fixtureValue)
   if (suppliedFixtureProblem !== undefined) {
     findings.push(suppliedFixtureProblem)
     evidence.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: suppliedFixtureProblem.message })
     return { ok: false, findings, unproven: [], evidence: evidence.entries }
   }
-  const accountsProblem = emptyFixtureAccountsFinding(manifest, options.fixture)
+  const accountsProblem = emptyFixtureAccountsFinding(manifest, fixtureValue)
   if (accountsProblem !== undefined) {
     findings.push(accountsProblem)
     evidence.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsProblem.message })
@@ -387,9 +399,9 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
           readonly findings: readonly Finding[]
           readonly checks: readonly string[]
         } | undefined
-        const spec = options.fixture === undefined ? undefined : syntheticFixtureSpec(options.fixture)
-        const hostAliases = options.fixture !== undefined ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases
-        const hostInputs = options.fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (fixture?.rpc?.inputs ?? {})
+        const spec = fixtureValue === undefined ? undefined : syntheticFixtureSpec(fixtureValue)
+        const hostAliases = fixtureValue !== undefined ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases
+        const hostInputs = fixtureValue !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (fixture?.rpc?.inputs ?? {})
         const inspection = await inspectHost(directory, manifest, host, {
           ...(aliases.length === 0 ? {} : { accounts: aliases }),
           ...(fixture?.accounts?.real === true ? { realAccounts: true } : {}),
@@ -397,7 +409,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
           ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
           ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
           ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
-          ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+          ...(fixtureValue === undefined ? {} : { fixture: fixtureValue }),
           ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
           evidence,
           beforeClose: async (run, runFindings) => {
@@ -414,7 +426,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
             }
             cursorChecked = true
             capturedCursors = await captureEventCursors(manifest, run, hostInputs, hostAliases, {
-              hasFixture: options.fixture !== undefined,
+              hasFixture: fixtureValue !== undefined,
               unproven,
               evidence,
             })
@@ -429,7 +441,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
           for (const check of capturedCursors.checks) checks.add(check)
           if (capturedCursors.captured.length > 0) {
             const hostProfiles =
-              options.fixture !== undefined
+              fixtureValue !== undefined
                 ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}]))
                 : Object.fromEntries(hostAliases.map((alias) => [alias, {}]))
             const hostPluginOptions = { access: "all", ...(hostAliases.length === 0 ? {} : { accounts: hostProfiles }) }
@@ -443,10 +455,10 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
                   version: host,
                   pluginId: manifest.plugin.name,
                   manifest,
-                  ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+                  ...(fixtureValue === undefined ? {} : { fixture: fixtureValue }),
                   options: hostPluginOptions,
                 }),
-              { hasFixture: options.fixture !== undefined, unproven, evidence },
+              { hasFixture: fixtureValue !== undefined, unproven, evidence },
             )
             findings.push(...replay.findings)
           }
@@ -456,7 +468,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         findings.push(
           ...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
             ...(aliases.length === 0 ? {} : { accounts: aliases }),
-            ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+            ...(fixtureValue === undefined ? {} : { fixture: fixtureValue }),
             ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
           })),
         )
@@ -481,7 +493,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   const missingUnproven = unproven.filter(
     (entry) => !evidence.entries.some((recorded) => recorded.check === entry.id && (entry.path === undefined || recorded.path === entry.path)),
   )
-  recordUnprovenEvidence(evidence, missingUnproven, options.fixture !== undefined)
+  recordUnprovenEvidence(evidence, missingUnproven, fixtureValue !== undefined)
 
   return { ok: isOk(findings), unproven, findings, evidence: evidence.entries, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
 }
