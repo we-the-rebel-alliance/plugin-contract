@@ -23,6 +23,9 @@ import { parseHostCostCeiling, parseSpendCostBound, type UnknownCost, type UsdMi
 import { validateHostMeasurement, type HostMeasurementRequest } from "./measurement.ts"
 import { redactWriteOnly } from "./write-only.ts"
 
+/** Internal in-memory hint for a plugin-local caller operation id recorded before opaque identity derivation. Never persisted. */
+export const PRIOR_DIRECT_OPERATION_ID = Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id")
+
 /** The plan limit: fifteen minutes, the longest an unanswered preview stays committable. */
 export const PLAN_TTL_MS = 15 * 60_000
 
@@ -1011,6 +1014,442 @@ function matchesLegacyDirectRequest(row: Row, binding: NormalizedBinding, inputD
   return sameJson([...(context.effects ?? [])], JSON.parse(row.effects_json))
 }
 
+interface ParsedIntentJson {
+  readonly ok: true
+  readonly value: unknown
+  readonly duplicate: boolean
+  readonly rootOperationIds: readonly string[]
+}
+
+/** Strict JSON tokenizer/parser for durable intent evidence, noting duplicate decoded keys and root operation ids. */
+function parseIntentJsonText(text: string): ParsedIntentJson | { readonly ok: false } {
+  let index = 0
+  let duplicate = false
+  const rootOperationIds: string[] = []
+  const fail = (): never => {
+    throw new Error("invalid JSON")
+  }
+  const skip = (): void => {
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+  }
+  const parseString = (): string => {
+    if (text[index] !== '"') fail()
+    const start = index
+    index += 1
+    while (index < text.length) {
+      const char = text[index]!
+      if (char === '"') {
+        index += 1
+        try {
+          return JSON.parse(text.slice(start, index)) as string
+        } catch {
+          return fail()
+        }
+      }
+      if (char === "\\") {
+        index += 1
+        if (index >= text.length) fail()
+        const escape = text[index]!
+        if (escape === "u") {
+          index += 1
+          for (let step = 0; step < 4; step += 1) {
+            if (!/[0-9a-fA-F]/.test(text[index] ?? "")) fail()
+            index += 1
+          }
+        } else if ('"\\/bfnrt'.includes(escape)) {
+          index += 1
+        } else {
+          fail()
+        }
+        continue
+      }
+      if (char.charCodeAt(0) < 0x20) fail()
+      index += 1
+    }
+    return fail()
+  }
+  const parseNumber = (): number => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index))
+    if (match === null) return fail()
+    index += match[0].length
+    const held = Number(match[0])
+    if (!Number.isFinite(held)) return fail()
+    return held
+  }
+  const parseValue = (root: boolean): unknown => {
+    skip()
+    const char = text[index]
+    if (char === '"') return parseString()
+    if (char === "{") {
+      index += 1
+      skip()
+      const value: Record<string, unknown> = {}
+      const seen = new Set<string>()
+      if (text[index] === "}") {
+        index += 1
+        return value
+      }
+      for (;;) {
+        skip()
+        if (text[index] !== '"') fail()
+        const key = parseString()
+        if (seen.has(key)) duplicate = true
+        seen.add(key)
+        skip()
+        if (text[index] !== ":") fail()
+        index += 1
+        const held = parseValue(false)
+        if (root && key === "operation_id" && typeof held === "string") rootOperationIds.push(held)
+        Object.defineProperty(value, key, { value: held, enumerable: true, configurable: true, writable: true })
+        skip()
+        if (text[index] === ",") {
+          index += 1
+          continue
+        }
+        if (text[index] === "}") {
+          index += 1
+          break
+        }
+        fail()
+      }
+      return value
+    }
+    if (char === "[") {
+      index += 1
+      skip()
+      const value: unknown[] = []
+      if (text[index] === "]") {
+        index += 1
+        return value
+      }
+      for (;;) {
+        value.push(parseValue(false))
+        skip()
+        if (text[index] === ",") {
+          index += 1
+          continue
+        }
+        if (text[index] === "]") {
+          index += 1
+          break
+        }
+        fail()
+      }
+      return value
+    }
+    for (const [token, held] of [["true", true], ["false", false], ["null", null]] as const) {
+      if (text.startsWith(token, index)) {
+        index += token.length
+        return held
+      }
+    }
+    if (char === "-" || (char !== undefined && char >= "0" && char <= "9")) return parseNumber()
+    return fail()
+  }
+  try {
+    const value = parseValue(true)
+    skip()
+    if (index !== text.length) return { ok: false }
+    return { ok: true, value, duplicate, rootOperationIds }
+  } catch {
+    return { ok: false }
+  }
+}
+
+const FALLBACK_KEY_SCAN_LIMIT = 512
+const FALLBACK_VALUE_SCAN_LIMIT = 4096
+
+/**
+ * Conservative bounded fallback for corrupt intent text whose root structure cannot be traversed: find an intact
+ * decoded `operation_id` key followed by a colon and a valid JSON string value anywhere in the text. It only checks
+ * quote tokens starting like the key and caps token scanning, so it remains linear and never guesses a value.
+ */
+function fallbackOperationIds(text: string): string[] {
+  const ids: string[] = []
+  let quote = text.indexOf('"')
+  while (quote !== -1) {
+    const next = text[quote + 1]
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text, quote, quote + FALLBACK_KEY_SCAN_LIMIT)
+      if (keyEnd !== undefined) {
+        let key: unknown
+        try {
+          key = JSON.parse(text.slice(quote, keyEnd))
+        } catch {
+          key = undefined
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text, keyEnd)
+          if (text[index] === ":") {
+            index = skipIntentWhitespace(text, index + 1)
+            if (text[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text, index, index + FALLBACK_VALUE_SCAN_LIMIT)
+              if (valueEnd !== undefined) {
+                try {
+                  const held = JSON.parse(text.slice(index, valueEnd)) as unknown
+                  if (typeof held === "string") ids.push(held)
+                } catch {
+                  // An unreadable string value cannot identify the operation safely.
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text.indexOf('"', quote + 1)
+  }
+  return ids
+}
+
+const DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"] as const
+
+function skipIntentWhitespace(text: string, index: number): number {
+  let held = index
+  while (held < text.length && /\s/.test(text[held]!)) held += 1
+  return held
+}
+
+function parseIntentStringAt(text: string, start: number): { readonly ok: true; readonly value: string; readonly end: number } | { readonly ok: false } {
+  if (text[start] !== '"') return { ok: false }
+  let index = start + 1
+  while (index < text.length) {
+    const char = text[index]!
+    if (char === '"') {
+      index += 1
+      try {
+        return { ok: true, value: JSON.parse(text.slice(start, index)) as string, end: index }
+      } catch {
+        return { ok: false }
+      }
+    }
+    if (char === "\\") {
+      index += 1
+      if (index >= text.length) return { ok: false }
+      const escape = text[index]!
+      if (escape === "u") {
+        index += 1
+        for (let step = 0; step < 4; step += 1) {
+          if (!/[0-9a-fA-F]/.test(text[index] ?? "")) return { ok: false }
+          index += 1
+        }
+      } else if ('"\\/bfnrt'.includes(escape)) {
+        index += 1
+      } else {
+        return { ok: false }
+      }
+      continue
+    }
+    if (char.charCodeAt(0) < 0x20) return { ok: false }
+    index += 1
+  }
+  return { ok: false }
+}
+
+/** Find a quote-delimited token end leniently, allowing raw controls and unknown escapes; undefined when unclosed or past `limit`. */
+function scanIntentStringEnd(text: string, start: number, limit = text.length): number | undefined {
+  if (text[start] !== '"') return undefined
+  let index = start + 1
+  const cap = Math.min(text.length, limit)
+  while (index < cap) {
+    const char = text[index]!
+    if (char === '"') return index + 1
+    if (char === "\\") {
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return undefined
+}
+
+interface SkippedIntentValue {
+  readonly end: number
+  readonly complete: boolean
+}
+
+/** Scan one JSON scalar token with strict JSON grammar and boundary; undefined if malformed or adjacent to another token. */
+function scanIntentScalar(text: string, start: number): number | undefined {
+  let end: number | undefined
+  for (const literal of ["true", "false", "null"] as const) {
+    if (text.startsWith(literal, start)) {
+      end = start + literal.length
+      break
+    }
+  }
+  if (end === undefined) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(start))
+    if (match !== null) end = start + match[0].length
+  }
+  if (end === undefined) return undefined
+  const next = text[end]
+  if (next !== undefined && !/[\s,}\]]/.test(next)) return undefined
+  return end
+}
+
+/** Skip one JSON value tolerantly, without recursion, finite-number limits or valid-string requirements; used only to find surviving identities. */
+function skipIntentValue(text: string, start: number): SkippedIntentValue {
+  let index = skipIntentWhitespace(text, start)
+  if (index >= text.length) return { end: index, complete: false }
+  const first = text[index]!
+  if (first === '"') {
+    const stringEnd = scanIntentStringEnd(text, index)
+    return stringEnd === undefined ? { end: text.length, complete: false } : { end: stringEnd, complete: true }
+  }
+  if (first === "{" || first === "[") {
+    const stack: string[] = []
+    while (index < text.length) {
+      const char = text[index]!
+      if (char === '"') {
+        const stringEnd = scanIntentStringEnd(text, index)
+        if (stringEnd === undefined) return { end: text.length, complete: false }
+        index = stringEnd
+        continue
+      }
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]")
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text.length, complete: false }
+        if (stack.length === 0) return { end: index + 1, complete: true }
+      }
+      index += 1
+    }
+    return { end: text.length, complete: false }
+  }
+  const scalarEnd = scanIntentScalar(text, index)
+  return scalarEnd === undefined ? { end: index, complete: false } : { end: scalarEnd, complete: true }
+}
+
+interface RootIntentScan {
+  readonly ids: readonly string[]
+  readonly traversable: boolean
+}
+
+/**
+ * Extract decoded root-level `operation_id` string values from durable intent text without requiring any other field,
+ * number, tail byte or nesting depth to be valid JSON. It follows root member syntax iteratively with matching
+ * delimiters and skips nested non-identity values without scanning their keys. `traversable` is true only when the
+ * complete root object (through its matching brace and any trailing whitespace) was consumed and no member was
+ * skipped incompletely; otherwise the caller may try the bounded raw fallback.
+ */
+function rootOperationIdsTolerant(text: string): RootIntentScan {
+  const ids: string[] = []
+  let index = skipIntentWhitespace(text, 0)
+  if (text[index] !== "{") return { ids, traversable: false }
+  index += 1
+  let traversable = false
+  while (index <= text.length) {
+    index = skipIntentWhitespace(text, index)
+    if (index >= text.length) break
+    if (text[index] === "}") {
+      index += 1
+      traversable = skipIntentWhitespace(text, index) === text.length
+      break
+    }
+    if (text[index] !== '"') break
+    const key = parseIntentStringAt(text, index)
+    if (!key.ok) break
+    index = skipIntentWhitespace(text, key.end)
+    if (text[index] !== ":") break
+    index = skipIntentWhitespace(text, index + 1)
+    if (key.value === "operation_id" && text[index] === '"') {
+      const held = parseIntentStringAt(text, index)
+      if (held.ok) {
+        ids.push(held.value)
+        index = held.end
+      } else {
+        const skipped = skipIntentValue(text, index)
+        index = skipped.end
+        if (!skipped.complete) break
+      }
+    } else {
+      const skipped = skipIntentValue(text, index)
+      index = skipped.end
+      if (!skipped.complete) break
+    }
+    index = skipIntentWhitespace(text, index)
+    if (text[index] === ",") {
+      index += 1
+      const next = skipIntentWhitespace(text, index)
+      if (next >= text.length || text[next] === "}") break
+      continue
+    }
+    if (text[index] === "}") {
+      index += 1
+      traversable = skipIntentWhitespace(text, index) === text.length
+      break
+    }
+    break
+  }
+  return { ids, traversable }
+}
+
+function isStrictJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Canonical SQL representation of a direct intent object: the exact sorted key order and compact JSON that
+ * `canonicalJson` writes. Comparing durable text against this rebuilt value detects duplicate keys, alternate
+ * escapes, arbitrary whitespace, missing/extra fields and reordered members without storing an operation id in the
+ * index. The partial index stores only the constant 1 for suspect rows, never a raw or opaque caller key.
+ */
+const DIRECT_INTENT_CANONICAL_SQL = `json_object(
+  'action', json_extract(intent_json, '$.action'),
+  'at', json_extract(intent_json, '$.at'),
+  'authority_source', json_extract(intent_json, '$.authority_source'),
+  'capability', json_extract(intent_json, '$.capability'),
+  'context_digest', json_extract(intent_json, '$.context_digest'),
+  'effects', json_extract(intent_json, '$.effects'),
+  'grant_jti', json_extract(intent_json, '$.grant_jti'),
+  'input_digest', json_extract(intent_json, '$.input_digest'),
+  'method', json_extract(intent_json, '$.method'),
+  'operation_id', json_extract(intent_json, '$.operation_id')
+)`
+const SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL"
+const SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`
+const SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_valid(intent_json) = 0 THEN 1 WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`
+const SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`
+const SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`
+const SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`
+
+/** Whether a direct row's durable intent JSON agrees canonically with every redundant row binding it stores. */
+function directIntentMatchesRow(row: Row): boolean {
+  if (row.intent_json === null) return false
+  const parsed = parseIntentJsonText(row.intent_json)
+  if (!parsed.ok || parsed.duplicate) return false
+  if (parsed.value === null || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return false
+  try {
+    if (canonicalJson(parsed.value) !== row.intent_json) return false
+  } catch {
+    return false
+  }
+  const intent = parsed.value as Record<string, unknown>
+  if (Object.keys(intent).length !== DIRECT_INTENT_KEYS.length) return false
+  for (const key of DIRECT_INTENT_KEYS) if (!Object.hasOwn(intent, key)) return false
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false
+  if (typeof intent["method"] !== "string" || intent["method"] !== row.commit_method) return false
+  if (typeof intent["capability"] !== "string" || intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false
+  if (intent["action"] !== row.action) return false
+  if (typeof intent["input_digest"] !== "string" || intent["input_digest"] !== row.input_digest) return false
+  if (intent["context_digest"] !== row.context_digest) return false
+  if (intent["grant_jti"] !== row.grant_jti) return false
+  if (intent["authority_source"] !== row.authority_source) return false
+  if (typeof intent["at"] !== "number" || !Number.isFinite(intent["at"]) || intent["at"] !== row.created_at) return false
+  let effects: unknown
+  try {
+    effects = JSON.parse(row.effects_json)
+  } catch {
+    return false
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects)
+}
+
 /** Open the durable execution journal at `path`. Creates its parent directory and schema. */
 function hardenJournalPermissions(path: string, hardenDir: boolean): void {
   if (process.platform === "win32") return
@@ -1162,7 +1601,13 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       throw error
     }
   }
+  db.exec("DROP INDEX IF EXISTS executions_intent_operation_id")
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL")
+  const existingSuspectIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get() as { readonly sql?: string | null } | undefined
+  if (existingSuspectIndex !== undefined && existingSuspectIndex.sql !== SUSPECT_INTENT_INDEX_SQL) {
+    db.exec("DROP INDEX executions_suspect_intent")
+  }
+  db.exec(SUSPECT_INTENT_INDEX_CREATE)
   const checkpointTruncate = (): void => {
     try {
       db.exec("PRAGMA busy_timeout = 0")
@@ -1812,6 +2257,8 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (!input.ok) return input
       const context = bindingContextDigestOf(record.bindingContext)
       if (!context.ok) return context
+      const priorCandidate = (record as unknown as Record<symbol, unknown>)[PRIOR_DIRECT_OPERATION_ID]
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : undefined
       const grant = record.grant
       const grantless = grant === undefined
       if (grantless && binding.authoritySource === null) {
@@ -1826,7 +2273,6 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       const retryableGrantless = grantless && binding.operationId !== null
       const operationId = grantless ? (retryableGrantless ? binding.operationId : null) : binding.operationId
       const planId = grantless && !retryableGrantless ? `direct:${randomUUID()}` : directPlanIdOf(binding)
-      const existingOfOperation = (heldOperationId: string): Row | undefined => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId) as unknown as Row | undefined
       return transaction(() => {
         const at = now()
         if (grantless && !retryableGrantless) {
@@ -1883,11 +2329,76 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id.",
           )
         }
-        const existing = existingOfOperation(operationId as string)
+        const legacyPlanId = priorOperationId === undefined ? undefined : directPlanIdOf({ ...binding, operationId: priorOperationId })
+        const expectedPlanIds = new Set<string>([planId])
+        if (legacyPlanId !== undefined) expectedPlanIds.add(legacyPlanId)
+        const expectedOperationIds = new Set<string>([operationId as string])
+        if (priorOperationId !== undefined) expectedOperationIds.add(priorOperationId)
+        const candidateClauses: string[] = []
+        const candidateParams: string[] = []
+        for (const expectedPlanId of expectedPlanIds) {
+          candidateClauses.push("plan_id = ?")
+          candidateParams.push(expectedPlanId)
+        }
+        for (const expectedOperationId of expectedOperationIds) {
+          candidateClauses.push("operation_id = ?")
+          candidateParams.push(expectedOperationId)
+        }
+        const candidateMap = new Map<string, Row>()
+        for (const row of db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams) as unknown as Row[]) {
+          candidateMap.set(row.plan_id, row)
+        }
+        if (priorOperationId !== undefined) {
+          const hasSuspect = db.prepare(`SELECT 1 FROM executions WHERE ${SUSPECT_INTENT_PREDICATE} LIMIT 1`).get()
+          if (hasSuspect !== undefined) {
+            const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all() as unknown as Row[]
+            for (const row of suspectRows) {
+              if (row.intent_json === null) continue
+              const recovered = rootOperationIdsTolerant(row.intent_json)
+              const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held))
+              const rootOnly = isStrictJson(row.intent_json)
+              const matches =
+                recoveredMatch ||
+                (!rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))
+              if (matches) candidateMap.set(row.plan_id, row)
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()]
+        if (candidates.length > 1) {
+          return refuse(
+            "PLAN_USED",
+            "earlier direct records for this operation are ambiguous and cannot be matched safely; nothing ran again",
+            "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+          )
+        }
+        const existing = candidates[0]
         if (existing !== undefined) {
           const claimContext = contextOfNormalized(binding)
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
+          }
+          const intentConsistent = directIntentMatchesRow(existing)
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId
+          const legacyEvidence =
+            intentConsistent &&
+            priorOperationId !== undefined &&
+            legacyPlanId !== undefined &&
+            existing.plan_id === legacyPlanId &&
+            existing.operation_id === priorOperationId
+          if (!currentEvidence && !legacyEvidence) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+            )
+          }
+          if (legacyEvidence && (existing.authority_source !== "plugin-local" || existing.grant_jti !== null || grant !== undefined)) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id.",
+            )
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
             return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.")

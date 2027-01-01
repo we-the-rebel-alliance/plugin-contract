@@ -17588,6 +17588,367 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function parseIntentJsonText(text3) {
+  let index = 0;
+  let duplicate = false;
+  const rootOperationIds = [];
+  const fail2 = () => {
+    throw new Error("invalid JSON");
+  };
+  const skip = () => {
+    while (index < text3.length && /\s/.test(text3[index])) index += 1;
+  };
+  const parseString = () => {
+    if (text3[index] !== '"') fail2();
+    const start = index;
+    index += 1;
+    while (index < text3.length) {
+      const char = text3[index];
+      if (char === '"') {
+        index += 1;
+        try {
+          return JSON.parse(text3.slice(start, index));
+        } catch {
+          return fail2();
+        }
+      }
+      if (char === "\\") {
+        index += 1;
+        if (index >= text3.length) fail2();
+        const escape = text3[index];
+        if (escape === "u") {
+          index += 1;
+          for (let step = 0; step < 4; step += 1) {
+            if (!/[0-9a-fA-F]/.test(text3[index] ?? "")) fail2();
+            index += 1;
+          }
+        } else if ('"\\/bfnrt'.includes(escape)) {
+          index += 1;
+        } else {
+          fail2();
+        }
+        continue;
+      }
+      if (char.charCodeAt(0) < 32) fail2();
+      index += 1;
+    }
+    return fail2();
+  };
+  const parseNumber = () => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text3.slice(index));
+    if (match === null) return fail2();
+    index += match[0].length;
+    const held = Number(match[0]);
+    if (!Number.isFinite(held)) return fail2();
+    return held;
+  };
+  const parseValue = (root) => {
+    skip();
+    const char = text3[index];
+    if (char === '"') return parseString();
+    if (char === "{") {
+      index += 1;
+      skip();
+      const value = {};
+      const seen = /* @__PURE__ */ new Set();
+      if (text3[index] === "}") {
+        index += 1;
+        return value;
+      }
+      for (; ; ) {
+        skip();
+        if (text3[index] !== '"') fail2();
+        const key = parseString();
+        if (seen.has(key)) duplicate = true;
+        seen.add(key);
+        skip();
+        if (text3[index] !== ":") fail2();
+        index += 1;
+        const held = parseValue(false);
+        if (root && key === "operation_id" && typeof held === "string") rootOperationIds.push(held);
+        Object.defineProperty(value, key, { value: held, enumerable: true, configurable: true, writable: true });
+        skip();
+        if (text3[index] === ",") {
+          index += 1;
+          continue;
+        }
+        if (text3[index] === "}") {
+          index += 1;
+          break;
+        }
+        fail2();
+      }
+      return value;
+    }
+    if (char === "[") {
+      index += 1;
+      skip();
+      const value = [];
+      if (text3[index] === "]") {
+        index += 1;
+        return value;
+      }
+      for (; ; ) {
+        value.push(parseValue(false));
+        skip();
+        if (text3[index] === ",") {
+          index += 1;
+          continue;
+        }
+        if (text3[index] === "]") {
+          index += 1;
+          break;
+        }
+        fail2();
+      }
+      return value;
+    }
+    for (const [token, held] of [["true", true], ["false", false], ["null", null]]) {
+      if (text3.startsWith(token, index)) {
+        index += token.length;
+        return held;
+      }
+    }
+    if (char === "-" || char !== void 0 && char >= "0" && char <= "9") return parseNumber();
+    return fail2();
+  };
+  try {
+    const value = parseValue(true);
+    skip();
+    if (index !== text3.length) return { ok: false };
+    return { ok: true, value, duplicate, rootOperationIds };
+  } catch {
+    return { ok: false };
+  }
+}
+function fallbackOperationIds(text3) {
+  const ids = [];
+  let quote = text3.indexOf('"');
+  while (quote !== -1) {
+    const next = text3[quote + 1];
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text3, quote, quote + FALLBACK_KEY_SCAN_LIMIT);
+      if (keyEnd !== void 0) {
+        let key;
+        try {
+          key = JSON.parse(text3.slice(quote, keyEnd));
+        } catch {
+          key = void 0;
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text3, keyEnd);
+          if (text3[index] === ":") {
+            index = skipIntentWhitespace(text3, index + 1);
+            if (text3[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text3, index, index + FALLBACK_VALUE_SCAN_LIMIT);
+              if (valueEnd !== void 0) {
+                try {
+                  const held = JSON.parse(text3.slice(index, valueEnd));
+                  if (typeof held === "string") ids.push(held);
+                } catch {
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text3.indexOf('"', quote + 1);
+  }
+  return ids;
+}
+function skipIntentWhitespace(text3, index) {
+  let held = index;
+  while (held < text3.length && /\s/.test(text3[held])) held += 1;
+  return held;
+}
+function parseIntentStringAt(text3, start) {
+  if (text3[start] !== '"') return { ok: false };
+  let index = start + 1;
+  while (index < text3.length) {
+    const char = text3[index];
+    if (char === '"') {
+      index += 1;
+      try {
+        return { ok: true, value: JSON.parse(text3.slice(start, index)), end: index };
+      } catch {
+        return { ok: false };
+      }
+    }
+    if (char === "\\") {
+      index += 1;
+      if (index >= text3.length) return { ok: false };
+      const escape = text3[index];
+      if (escape === "u") {
+        index += 1;
+        for (let step = 0; step < 4; step += 1) {
+          if (!/[0-9a-fA-F]/.test(text3[index] ?? "")) return { ok: false };
+          index += 1;
+        }
+      } else if ('"\\/bfnrt'.includes(escape)) {
+        index += 1;
+      } else {
+        return { ok: false };
+      }
+      continue;
+    }
+    if (char.charCodeAt(0) < 32) return { ok: false };
+    index += 1;
+  }
+  return { ok: false };
+}
+function scanIntentStringEnd(text3, start, limit = text3.length) {
+  if (text3[start] !== '"') return void 0;
+  let index = start + 1;
+  const cap = Math.min(text3.length, limit);
+  while (index < cap) {
+    const char = text3[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    index += 1;
+  }
+  return void 0;
+}
+function scanIntentScalar(text3, start) {
+  let end;
+  for (const literal2 of ["true", "false", "null"]) {
+    if (text3.startsWith(literal2, start)) {
+      end = start + literal2.length;
+      break;
+    }
+  }
+  if (end === void 0) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text3.slice(start));
+    if (match !== null) end = start + match[0].length;
+  }
+  if (end === void 0) return void 0;
+  const next = text3[end];
+  if (next !== void 0 && !/[\s,}\]]/.test(next)) return void 0;
+  return end;
+}
+function skipIntentValue(text3, start) {
+  let index = skipIntentWhitespace(text3, start);
+  if (index >= text3.length) return { end: index, complete: false };
+  const first = text3[index];
+  if (first === '"') {
+    const stringEnd = scanIntentStringEnd(text3, index);
+    return stringEnd === void 0 ? { end: text3.length, complete: false } : { end: stringEnd, complete: true };
+  }
+  if (first === "{" || first === "[") {
+    const stack = [];
+    while (index < text3.length) {
+      const char = text3[index];
+      if (char === '"') {
+        const stringEnd = scanIntentStringEnd(text3, index);
+        if (stringEnd === void 0) return { end: text3.length, complete: false };
+        index = stringEnd;
+        continue;
+      }
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]");
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text3.length, complete: false };
+        if (stack.length === 0) return { end: index + 1, complete: true };
+      }
+      index += 1;
+    }
+    return { end: text3.length, complete: false };
+  }
+  const scalarEnd = scanIntentScalar(text3, index);
+  return scalarEnd === void 0 ? { end: index, complete: false } : { end: scalarEnd, complete: true };
+}
+function rootOperationIdsTolerant(text3) {
+  const ids = [];
+  let index = skipIntentWhitespace(text3, 0);
+  if (text3[index] !== "{") return { ids, traversable: false };
+  index += 1;
+  let traversable = false;
+  while (index <= text3.length) {
+    index = skipIntentWhitespace(text3, index);
+    if (index >= text3.length) break;
+    if (text3[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text3, index) === text3.length;
+      break;
+    }
+    if (text3[index] !== '"') break;
+    const key = parseIntentStringAt(text3, index);
+    if (!key.ok) break;
+    index = skipIntentWhitespace(text3, key.end);
+    if (text3[index] !== ":") break;
+    index = skipIntentWhitespace(text3, index + 1);
+    if (key.value === "operation_id" && text3[index] === '"') {
+      const held = parseIntentStringAt(text3, index);
+      if (held.ok) {
+        ids.push(held.value);
+        index = held.end;
+      } else {
+        const skipped = skipIntentValue(text3, index);
+        index = skipped.end;
+        if (!skipped.complete) break;
+      }
+    } else {
+      const skipped = skipIntentValue(text3, index);
+      index = skipped.end;
+      if (!skipped.complete) break;
+    }
+    index = skipIntentWhitespace(text3, index);
+    if (text3[index] === ",") {
+      index += 1;
+      const next = skipIntentWhitespace(text3, index);
+      if (next >= text3.length || text3[next] === "}") break;
+      continue;
+    }
+    if (text3[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text3, index) === text3.length;
+      break;
+    }
+    break;
+  }
+  return { ids, traversable };
+}
+function isStrictJson(text3) {
+  try {
+    JSON.parse(text3);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function directIntentMatchesRow(row) {
+  if (row.intent_json === null) return false;
+  const parsed = parseIntentJsonText(row.intent_json);
+  if (!parsed.ok || parsed.duplicate) return false;
+  if (parsed.value === null || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return false;
+  try {
+    if (canonicalJson(parsed.value) !== row.intent_json) return false;
+  } catch {
+    return false;
+  }
+  const intent = parsed.value;
+  if (Object.keys(intent).length !== DIRECT_INTENT_KEYS.length) return false;
+  for (const key of DIRECT_INTENT_KEYS) if (!Object.hasOwn(intent, key)) return false;
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false;
+  if (typeof intent["method"] !== "string" || intent["method"] !== row.commit_method) return false;
+  if (typeof intent["capability"] !== "string" || intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false;
+  if (intent["action"] !== row.action) return false;
+  if (typeof intent["input_digest"] !== "string" || intent["input_digest"] !== row.input_digest) return false;
+  if (intent["context_digest"] !== row.context_digest) return false;
+  if (intent["grant_jti"] !== row.grant_jti) return false;
+  if (intent["authority_source"] !== row.authority_source) return false;
+  if (typeof intent["at"] !== "number" || !Number.isFinite(intent["at"]) || intent["at"] !== row.created_at) return false;
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return false;
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects);
+}
 function hardenJournalPermissions(path, hardenDir) {
   if (process.platform === "win32") return;
   if (hardenDir) {
@@ -17727,7 +18088,13 @@ function openExecutionJournal(options) {
       throw error2;
     }
   }
+  db.exec("DROP INDEX IF EXISTS executions_intent_operation_id");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  const existingSuspectIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get();
+  if (existingSuspectIndex !== void 0 && existingSuspectIndex.sql !== SUSPECT_INTENT_INDEX_SQL) {
+    db.exec("DROP INDEX executions_suspect_intent");
+  }
+  db.exec(SUSPECT_INTENT_INDEX_CREATE);
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");
@@ -18347,6 +18714,8 @@ function openExecutionJournal(options) {
       if (!input.ok) return input;
       const context = bindingContextDigestOf(record3.bindingContext);
       if (!context.ok) return context;
+      const priorCandidate = record3[PRIOR_DIRECT_OPERATION_ID];
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : void 0;
       const grant = record3.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -18361,7 +18730,6 @@ function openExecutionJournal(options) {
       const retryableGrantless = grantless && binding.operationId !== null;
       const operationId = grantless ? retryableGrantless ? binding.operationId : null : binding.operationId;
       const planId = grantless && !retryableGrantless ? `direct:${randomUUID3()}` : directPlanIdOf(binding);
-      const existingOfOperation = (heldOperationId) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId);
       return transaction(() => {
         const at = now();
         if (grantless && !retryableGrantless) {
@@ -18416,11 +18784,69 @@ function openExecutionJournal(options) {
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
           );
         }
-        const existing = existingOfOperation(operationId);
+        const legacyPlanId = priorOperationId === void 0 ? void 0 : directPlanIdOf({ ...binding, operationId: priorOperationId });
+        const expectedPlanIds = /* @__PURE__ */ new Set([planId]);
+        if (legacyPlanId !== void 0) expectedPlanIds.add(legacyPlanId);
+        const expectedOperationIds = /* @__PURE__ */ new Set([operationId]);
+        if (priorOperationId !== void 0) expectedOperationIds.add(priorOperationId);
+        const candidateClauses = [];
+        const candidateParams = [];
+        for (const expectedPlanId of expectedPlanIds) {
+          candidateClauses.push("plan_id = ?");
+          candidateParams.push(expectedPlanId);
+        }
+        for (const expectedOperationId of expectedOperationIds) {
+          candidateClauses.push("operation_id = ?");
+          candidateParams.push(expectedOperationId);
+        }
+        const candidateMap = /* @__PURE__ */ new Map();
+        for (const row of db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams)) {
+          candidateMap.set(row.plan_id, row);
+        }
+        if (priorOperationId !== void 0) {
+          const hasSuspect = db.prepare(`SELECT 1 FROM executions WHERE ${SUSPECT_INTENT_PREDICATE} LIMIT 1`).get();
+          if (hasSuspect !== void 0) {
+            const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
+            for (const row of suspectRows) {
+              if (row.intent_json === null) continue;
+              const recovered = rootOperationIdsTolerant(row.intent_json);
+              const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
+              const rootOnly = isStrictJson(row.intent_json);
+              const matches2 = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              if (matches2) candidateMap.set(row.plan_id, row);
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()];
+        if (candidates.length > 1) {
+          return refuse(
+            "PLAN_USED",
+            "earlier direct records for this operation are ambiguous and cannot be matched safely; nothing ran again",
+            "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+          );
+        }
+        const existing = candidates[0];
         if (existing !== void 0) {
           const claimContext = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          const intentConsistent = directIntentMatchesRow(existing);
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId;
+          const legacyEvidence = intentConsistent && priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
+          if (!currentEvidence && !legacyEvidence) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
+          }
+          if (legacyEvidence && (existing.authority_source !== "plugin-local" || existing.grant_jti !== null || grant !== void 0)) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
             return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
@@ -18589,7 +19015,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
+var PRIOR_DIRECT_OPERATION_ID, PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, FALLBACK_KEY_SCAN_LIMIT, FALLBACK_VALUE_SCAN_LIMIT, DIRECT_INTENT_KEYS, DIRECT_INTENT_CANONICAL_SQL, SUSPECT_INTENT_WHERE, SUSPECT_INTENT_SCOPE, SUSPECT_INTENT_EXPRESSION, SUSPECT_INTENT_PREDICATE, SUSPECT_INTENT_INDEX_SQL, SUSPECT_INTENT_INDEX_CREATE, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -18600,6 +19026,7 @@ var init_journal = __esm({
     init_cost2();
     init_measurement();
     init_write_only();
+    PRIOR_DIRECT_OPERATION_ID = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id");
     PLAN_TTL_MS = 15 * 6e4;
     PLAN_ID_BYTES = 16;
     PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
@@ -18668,6 +19095,27 @@ CREATE TABLE IF NOT EXISTS grant_uses (
   expires_at INTEGER NOT NULL
 );
 `;
+    FALLBACK_KEY_SCAN_LIMIT = 512;
+    FALLBACK_VALUE_SCAN_LIMIT = 4096;
+    DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
+    DIRECT_INTENT_CANONICAL_SQL = `json_object(
+  'action', json_extract(intent_json, '$.action'),
+  'at', json_extract(intent_json, '$.at'),
+  'authority_source', json_extract(intent_json, '$.authority_source'),
+  'capability', json_extract(intent_json, '$.capability'),
+  'context_digest', json_extract(intent_json, '$.context_digest'),
+  'effects', json_extract(intent_json, '$.effects'),
+  'grant_jti', json_extract(intent_json, '$.grant_jti'),
+  'input_digest', json_extract(intent_json, '$.input_digest'),
+  'method', json_extract(intent_json, '$.method'),
+  'operation_id', json_extract(intent_json, '$.operation_id')
+)`;
+    SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL";
+    SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
+    SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_valid(intent_json) = 0 THEN 1 WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
+    SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
+    SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
+    SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
     LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800];
   }
 });
@@ -21489,26 +21937,30 @@ function secretsContainMatch(value, secrets) {
   const text3 = String(value);
   return secrets.some((secret) => secret !== "" && text3.includes(secret));
 }
+function stringContainsPrivate2(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item2) => containsWriteOnlyValue(item2, privateValues));
   if (plain15(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
-      return privateKey || containsWriteOnlyValue(held, privateValues);
-    });
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate2(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret);
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
-      return false;
-    });
-  }
+  if (typeof value === "string") return stringContainsPrivate2(value, privateValues);
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function shortfallContainsPrivate(value, privateValues) {
+  if (!plain15(value)) return containsWriteOnlyValue(value, privateValues);
+  if (typeof value["what"] === "string" && stringContainsPrivate2(value["what"], privateValues)) return true;
+  const signIn = value["signIn"];
+  return signIn !== void 0 && containsWriteOnlyValue(signIn, privateValues);
 }
 function sanitizePrivateHandlerError(error2, privateValues, environment, entry) {
   if (privateValues.length === 0) return error2;
@@ -21517,12 +21969,12 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
     const unsafeWhat = containsWriteOnlyValue(own2.what, privateValues);
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own2.next) && containsWriteOnlyValue(own2.next, privateValues);
     const unsafeAccount = own2.account !== void 0 && containsWriteOnlyValue(own2.account, privateValues);
-    const unsafeShortfall = own2.shortfall !== void 0 && containsWriteOnlyValue(own2.shortfall, privateValues);
+    const unsafeShortfall = own2.shortfall !== void 0 && shortfallContainsPrivate(own2.shortfall, privateValues);
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error2;
     return new RegisterError(
       refusal(
         own2.code,
-        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own2.what,
+        unsafeWhat ? `${entry.name} failed with an error containing a private input value` : own2.what,
         unsafeNext ? SAFE_PRIVATE_NEXT : own2.next,
         {
           ...unsafeAccount || own2.account === void 0 ? {} : { account: own2.account },
@@ -21534,13 +21986,13 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
     );
   }
   if (typeof error2 === "string" && containsWriteOnlyValue(error2, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   if (error2 instanceof Error) {
-    return containsWriteOnlyValue(error2.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT)) : error2;
+    return containsWriteOnlyValue(error2.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT)) : error2;
   }
   if (typeof error2 === "object" && error2 !== null && containsWriteOnlyValue(error2, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   return error2;
 }
@@ -22012,8 +22464,7 @@ function schemaViolationRefusal(what) {
   validationRefusals.add(error2);
   return error2;
 }
-function checkedOutput(entry, value) {
-  const normalized = normalizeOutput(entry, value);
+function checkedNormalizedOutput(entry, normalized) {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
@@ -22142,11 +22593,16 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
   }
-  if (binding.authoritySource === "plugin-local") return value;
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value
+    };
+  }
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` };
 }
 async function directBindingContextFor(environment, entry, prepared, authorization) {
   const source2 = entry.handler.bindingContext ?? environment.bindingContext;
@@ -22247,6 +22703,23 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
     );
   }
+  const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+  if (entry.item.operationIdField !== void 0 && prepared.executionBinding?.authoritySource === "plugin-local") {
+    const localKey = prepared.input[entry.item.operationIdField];
+    if (typeof localKey === "string" && localKey !== "" && !privateInputValues.includes(localKey)) privateInputValues.push(localKey);
+  }
+  const replayPrivateRefusal = (binding, result) => {
+    if (entry.item.operationIdField === void 0 || binding?.authoritySource !== "plugin-local" || privateInputValues.length === 0) return;
+    if (privateEchoInOutput(result, entry.output, privateInputValues)) {
+      throw new RegisterError(
+        refusal(
+          "PLAN_USED",
+          `the stored result for ${environment.name}.${entry.name} contains a private input value; nothing was replayed`,
+          RECONCILIATION_NEXT
+        )
+      );
+    }
+  };
   let claim2;
   let statusHandle = prepared.planId;
   const publicResult = (candidate) => entry.item.plans === true ? candidate : stripReportedUsage(candidate);
@@ -22272,25 +22745,33 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim2 = begun.claim;
     statusHandle = begun.claim.planId;
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const operationId = directOperationIdFor(environment, entry, prepared, binding);
+    const identity = directOperationIdFor(environment, entry, prepared, binding);
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...bindingContext === void 0 ? {} : { bindingContext }
-    });
+    };
+    if (identity?.priorOperationId !== void 0) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true });
+    }
+    const begun = environment.execution.beginDirect(directRecord);
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim2 = begun.claim;
     statusHandle = begun.claim.planId;
@@ -22388,7 +22869,6 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
     let rawResult;
     try {
       rawResult = await runWithMethodAllowance(
@@ -22421,7 +22901,12 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
       }
     }
-    const checkedValue = checkedOutput(entry, resultToValidate);
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult);
+    resultToValidate = normalizedResult;
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
+    }
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate);
     const rawPublic = publicResult(checkedValue);
     if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
@@ -22430,7 +22915,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
     if (entry.item.operationIdField !== void 0 && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
-      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
     const value = entry.item.plans === true && plain15(rawPublic) && plain15(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
@@ -22549,6 +23034,7 @@ var init_invoke = __esm({
     init_cost2();
     init_measurement();
     init_failure();
+    init_journal();
     init_plain_json();
     init_operation_id();
     init_write_only();

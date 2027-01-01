@@ -3,6 +3,7 @@ import {
   DECLINED_NEXT_STEP,
   FRICTION_NUDGE_CODES,
   PLAN_MAX_BYTES,
+  PRIOR_DIRECT_OPERATION_ID,
   RegisterError,
   attachInputProblem,
   authorizeHostExecution,
@@ -27,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-73H2HZD6.js";
+} from "./chunks/chunk-4LBPV5IC.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1039,26 +1040,30 @@ function secretsContainMatch(value, secrets) {
   const text = String(value);
   return secrets.some((secret) => secret !== "" && text.includes(secret));
 }
+function stringContainsPrivate(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues));
   if (plain2(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
-      return privateKey || containsWriteOnlyValue(held, privateValues);
-    });
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret);
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
-      return false;
-    });
-  }
+  if (typeof value === "string") return stringContainsPrivate(value, privateValues);
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function shortfallContainsPrivate(value, privateValues) {
+  if (!plain2(value)) return containsWriteOnlyValue(value, privateValues);
+  if (typeof value["what"] === "string" && stringContainsPrivate(value["what"], privateValues)) return true;
+  const signIn = value["signIn"];
+  return signIn !== void 0 && containsWriteOnlyValue(signIn, privateValues);
 }
 var SAFE_LIBRARY_NEXT = /* @__PURE__ */ new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT]);
 var SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome.";
@@ -1069,12 +1074,12 @@ function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
     const unsafeWhat = containsWriteOnlyValue(own.what, privateValues);
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues);
     const unsafeAccount = own.account !== void 0 && containsWriteOnlyValue(own.account, privateValues);
-    const unsafeShortfall = own.shortfall !== void 0 && containsWriteOnlyValue(own.shortfall, privateValues);
+    const unsafeShortfall = own.shortfall !== void 0 && shortfallContainsPrivate(own.shortfall, privateValues);
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error;
     return new RegisterError(
       refusal(
         own.code,
-        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeWhat ? `${entry.name} failed with an error containing a private input value` : own.what,
         unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
         {
           ...unsafeAccount || own.account === void 0 ? {} : { account: own.account },
@@ -1086,13 +1091,13 @@ function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
     );
   }
   if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   if (error instanceof Error) {
-    return containsWriteOnlyValue(error.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT)) : error;
+    return containsWriteOnlyValue(error.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT)) : error;
   }
   if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT));
   }
   return error;
 }
@@ -1566,8 +1571,7 @@ function schemaViolationRefusal(what) {
   validationRefusals.add(error);
   return error;
 }
-function checkedOutput(entry, value) {
-  const normalized = normalizeOutput(entry, value);
+function checkedNormalizedOutput(entry, normalized) {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
@@ -1698,11 +1702,16 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
   }
-  if (binding.authoritySource === "plugin-local") return value;
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value
+    };
+  }
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` };
 }
 async function directBindingContextFor(environment, entry, prepared, authorization) {
   const source = entry.handler.bindingContext ?? environment.bindingContext;
@@ -1803,6 +1812,23 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
     );
   }
+  const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+  if (entry.item.operationIdField !== void 0 && prepared.executionBinding?.authoritySource === "plugin-local") {
+    const localKey = prepared.input[entry.item.operationIdField];
+    if (typeof localKey === "string" && localKey !== "" && !privateInputValues.includes(localKey)) privateInputValues.push(localKey);
+  }
+  const replayPrivateRefusal = (binding, result) => {
+    if (entry.item.operationIdField === void 0 || binding?.authoritySource !== "plugin-local" || privateInputValues.length === 0) return;
+    if (privateEchoInOutput(result, entry.output, privateInputValues)) {
+      throw new RegisterError(
+        refusal(
+          "PLAN_USED",
+          `the stored result for ${environment.name}.${entry.name} contains a private input value; nothing was replayed`,
+          RECONCILIATION_NEXT
+        )
+      );
+    }
+  };
   let claim;
   let statusHandle = prepared.planId;
   const publicResult = (candidate) => entry.item.plans === true ? candidate : stripReportedUsage(candidate);
@@ -1828,25 +1854,33 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim = begun.claim;
     statusHandle = begun.claim.planId;
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const operationId = directOperationIdFor(environment, entry, prepared, binding);
+    const identity = directOperationIdFor(environment, entry, prepared, binding);
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...bindingContext === void 0 ? {} : { bindingContext }
-    });
+    };
+    if (identity?.priorOperationId !== void 0) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true });
+    }
+    const begun = environment.execution.beginDirect(directRecord);
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)));
+      replayPrivateRefusal(binding, replayed);
+      return { value: replayed, replayed: true, statusHandle: begun.planId };
     }
     claim = begun.claim;
     statusHandle = begun.claim.planId;
@@ -1944,7 +1978,6 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
     let rawResult;
     try {
       rawResult = await runWithMethodAllowance(
@@ -1977,7 +2010,12 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
       }
     }
-    const checkedValue = checkedOutput(entry, resultToValidate);
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult);
+    resultToValidate = normalizedResult;
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
+    }
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate);
     const rawPublic = publicResult(checkedValue);
     if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
@@ -1986,7 +2024,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
     if (entry.item.operationIdField !== void 0 && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
-      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
     const value = entry.item.plans === true && plain2(rawPublic) && plain2(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;

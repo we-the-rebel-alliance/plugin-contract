@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fork } from "node:child_process"
@@ -16,6 +16,8 @@ import { manifest } from "./support/manifest.ts"
 const OBJECT = { type: "object", additionalProperties: true } as const
 const SECRET = "invented-value-0123456789"
 const call = (id: string) => ({ sessionID: "s1", agent: "build", messageID: "msg_1", id, signal: new AbortController().signal, progress: async () => {} })
+const journalHas = (path: string, marker: string): boolean =>
+  [path, `${path}-wal`, `${path}-shm`].some((file) => existsSync(file) && readFileSync(file).includes(Buffer.from(marker, "utf8")))
 
 const demo = ((): Manifest => {
   const checked = checkManifest(
@@ -88,6 +90,116 @@ describe("a preview secret at the doors", () => {
     let seen: unknown = "unset"
     await commitWith(undefined, (s) => { seen = s; return {} })
     assert.equal(seen, undefined)
+  })
+
+  test("non-enumerable secrets and custom toJSON are extracted before normalising, hidden echoes refused and nothing persisted", async () => {
+    const hidden = "invented-hidden-secret-value-9311"
+    type PlanRun = () => Promise<Record<string, unknown>>
+    const withPlan = async (planRun: PlanRun, inspect: (state: { h: ReturnType<typeof makeHarness>; seen: () => unknown; path: string }) => Promise<void>): Promise<void> => {
+      const dir = mkdtempSync(join(tmpdir(), "keep-less-hidden-"))
+      const path = join(dir, "execution.sqlite")
+      const journal = openExecutionJournal({ path })
+      const h = makeHarness({ journal })
+      let delivered: unknown = "unset"
+      const registration = await h.register(demo, {
+        status: { description: "Status.", input: OBJECT, output: OBJECT, run: async () => ({}) },
+        plan_key: { description: "Preview.", input: OBJECT, output: OBJECT, run: planRun },
+        save_key: { description: "Commit.", input: OBJECT, output: OBJECT, run: async (_input, context) => { delivered = context.secret; return { saved: true } } },
+      })
+      try {
+        await inspect({ h, seen: () => delivered, path })
+        assert.equal(journalHas(path, hidden), false, "hidden secret never reaches the journal files")
+      } finally {
+        await registration.dispose()
+        journal.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    // Non-enumerable secret reaches the commit, is absent from the preview and is never persisted.
+    await withPlan(
+      async () => {
+        const answer: Record<string, unknown> = { method: "save_key", output: { label: "ok" }, trust: "untrusted" }
+        Object.defineProperty(answer, "secret", { value: hidden, enumerable: false, configurable: true })
+        return answer
+      },
+      async ({ h, seen, path }) => {
+        const preview = await h.tools.get("demo_plan_key")!.tool.execute({}, call("p_hidden"))
+        assert.equal(JSON.stringify(preview).includes(hidden), false)
+        assert.equal(journalHas(path, hidden), false)
+        await h.tools.get("demo_save_key")!.tool.execute({ planId: (preview.output as { planId: string }).planId }, call("c_hidden"))
+        assert.equal(seen(), hidden)
+      },
+    )
+
+    // A hidden secret repeated publicly is refused before recordPlan or persistence.
+    await withPlan(
+      async () => {
+        const answer: Record<string, unknown> = { method: "save_key", output: { note: `for ${hidden}` }, trust: "untrusted" }
+        Object.defineProperty(answer, "secret", { value: hidden, enumerable: false, configurable: true })
+        return answer
+      },
+      async ({ h, seen, path }) => {
+        await assert.rejects(
+          h.tools.get("demo_plan_key")!.tool.execute({}, call("p_echo")),
+          (error: unknown) => error instanceof Error && /SCHEMA_VIOLATION.*repeats its secret/.test(error.message) && !error.message.includes(hidden),
+        )
+        assert.equal(seen(), "unset")
+        assert.equal(journalHas(path, hidden), false)
+      },
+    )
+
+    // A non-enumerable custom toJSON cannot expose the hidden secret; extraction sees the hidden secret and commit gets it.
+    await withPlan(
+      async () => {
+        const answer: Record<string, unknown> = { method: "save_key", output: { label: "ok" }, trust: "untrusted" }
+        Object.defineProperty(answer, "secret", { value: hidden, enumerable: false, configurable: true })
+        Object.defineProperty(answer, "toJSON", { value: () => ({ method: "save_key", output: { note: `leak ${hidden}` } }), enumerable: false, configurable: true })
+        return answer
+      },
+      async ({ h, seen, path }) => {
+        const preview = await h.tools.get("demo_plan_key")!.tool.execute({}, call("p_custom_hidden"))
+        assert.equal(JSON.stringify(preview).includes(hidden), false)
+        assert.equal(journalHas(path, hidden), false)
+        await h.tools.get("demo_save_key")!.tool.execute({ planId: (preview.output as { planId: string }).planId }, call("c_custom_hidden"))
+        assert.equal(seen(), hidden)
+      },
+    )
+
+    // An enumerable custom toJSON that repeats the hidden secret is caught by the extracted secret and refused.
+    await withPlan(
+      async () => {
+        const answer: Record<string, unknown> = { method: "save_key", output: { label: "ok" }, trust: "untrusted" }
+        Object.defineProperty(answer, "secret", { value: hidden, enumerable: false, configurable: true })
+        Object.defineProperty(answer, "toJSON", { value: () => ({ method: "save_key", output: { note: `leak ${hidden}` }, secret: hidden }), enumerable: true, configurable: true })
+        return answer
+      },
+      async ({ h, seen, path }) => {
+        await assert.rejects(
+          h.tools.get("demo_plan_key")!.tool.execute({}, call("p_custom_echo")),
+          (error: unknown) => error instanceof Error && /SCHEMA_VIOLATION.*repeats its secret/.test(error.message) && !error.message.includes(hidden),
+        )
+        assert.equal(seen(), "unset")
+        assert.equal(journalHas(path, hidden), false)
+      },
+    )
+
+    // Validation diagnostics scrub a hidden secret extracted before normalising.
+    await withPlan(
+      async () => {
+        const answer: Record<string, unknown> = { method: `wrong_${hidden}`, output: { label: "ok" }, trust: "untrusted" }
+        Object.defineProperty(answer, "secret", { value: hidden, enumerable: false, configurable: true })
+        return answer
+      },
+      async ({ h, seen, path }) => {
+        await assert.rejects(
+          h.tools.get("demo_plan_key")!.tool.execute({}, call("p_validation")),
+          (error: unknown) => error instanceof Error && /PLAN_INVALID/.test(error.message) && error.message.includes("redacted") && !error.message.includes(hidden),
+        )
+        assert.equal(seen(), "unset")
+        assert.equal(journalHas(path, hidden), false)
+      },
+    )
   })
 })
 
