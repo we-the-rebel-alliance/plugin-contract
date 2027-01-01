@@ -1165,8 +1165,29 @@ function validateAdapterResponseFields(response: unknown): void {
     if (!Object.prototype.hasOwnProperty.call(statusDescriptor, "value")) {
       throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a data property, not a getter or setter. Next step: return an HTTP 200-599 status or omit status.")
     }
-    if (statusDescriptor.value === undefined) {
-      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a number when present; omit status to use the default 200. Next step: return an HTTP 200-599 status or omit status.")
+    const status = statusDescriptor.value
+    if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
+      const shown =
+        status === undefined
+          ? "undefined"
+          : status === null
+            ? "null"
+            : Array.isArray(status)
+              ? "an array"
+              : typeof status === "object"
+                ? "an object"
+                : typeof status === "string"
+                  ? "a string"
+                  : typeof status === "boolean"
+                    ? "a boolean"
+                    : typeof status === "function"
+                      ? "a function"
+                      : typeof status === "bigint"
+                        ? "a bigint"
+                        : typeof status === "symbol"
+                          ? "a symbol"
+                          : "an invalid value"
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: provider response.status must be an HTTP 200-599 integer, not ${shown}. Next step: return an HTTP 200-599 status or omit status.`)
     }
   }
   const headersDescriptor = Object.getOwnPropertyDescriptor(response, "headers")
@@ -1287,7 +1308,7 @@ function workerHostOptionsWithoutFixture(options: HostOptions): HostOptions {
   for (const key of Reflect.ownKeys(options as object)) {
     if (key === "fixture" || typeof key !== "string") continue
     const descriptor = Object.getOwnPropertyDescriptor(options as object, key)
-    if (descriptor === undefined || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue
+    if (descriptor === undefined || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue
     result[key] = descriptor.value
   }
   return result as unknown as HostOptions

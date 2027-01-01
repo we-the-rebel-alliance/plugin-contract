@@ -3068,17 +3068,19 @@ function cloneSyntheticJson(value, what) {
   return cloneJson(value, what, false, true);
 }
 function readSyntheticFixtureOption(options) {
-  if (typeof options !== "object" || options === null) return { fixture: void 0 };
+  const objectLike = typeof options === "object" && options !== null || typeof options === "function";
+  if (!objectLike) return { fixture: void 0 };
+  const target = options;
   let descriptor;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(options, "fixture");
+    descriptor = Object.getOwnPropertyDescriptor(target, "fixture");
   } catch {
     return { fixture: void 0, problem: "the fixture option must be an own data property and could not be read safely" };
   }
   if (descriptor === void 0) {
     let inherited = false;
     try {
-      inherited = "fixture" in options;
+      inherited = "fixture" in target;
     } catch {
       inherited = true;
     }
@@ -3912,8 +3914,10 @@ function validateAdapterResponseFields(response) {
     if (!Object.prototype.hasOwnProperty.call(statusDescriptor, "value")) {
       throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a data property, not a getter or setter. Next step: return an HTTP 200-599 status or omit status.");
     }
-    if (statusDescriptor.value === void 0) {
-      throw new Error("SYNTHETIC_FIXTURE_INVALID: provider response.status must be a number when present; omit status to use the default 200. Next step: return an HTTP 200-599 status or omit status.");
+    const status = statusDescriptor.value;
+    if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
+      const shown = status === void 0 ? "undefined" : status === null ? "null" : Array.isArray(status) ? "an array" : typeof status === "object" ? "an object" : typeof status === "string" ? "a string" : typeof status === "boolean" ? "a boolean" : typeof status === "function" ? "a function" : typeof status === "bigint" ? "a bigint" : typeof status === "symbol" ? "a symbol" : "an invalid value";
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: provider response.status must be an HTTP 200-599 integer, not ${shown}. Next step: return an HTTP 200-599 status or omit status.`);
     }
   }
   const headersDescriptor = Object.getOwnPropertyDescriptor(response, "headers");
@@ -4058,7 +4062,7 @@ function workerHostOptionsWithoutFixture(options) {
   for (const key of Reflect.ownKeys(options)) {
     if (key === "fixture" || typeof key !== "string") continue;
     const descriptor = Object.getOwnPropertyDescriptor(options, key);
-    if (descriptor === void 0 || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue;
+    if (descriptor === void 0 || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, "value")) continue;
     result[key] = descriptor.value;
   }
   return result;

@@ -396,17 +396,19 @@ export function cloneSyntheticJson<T>(value: T, what: string): T {
 
 /** Read the fixture option once from an own data descriptor without invoking own or inherited accessors. */
 export function readSyntheticFixtureOption(options: unknown): { readonly fixture: SyntheticProviderFixture | undefined; readonly problem?: string } {
-  if (typeof options !== "object" || options === null) return { fixture: undefined }
+  const objectLike = (typeof options === "object" && options !== null) || typeof options === "function"
+  if (!objectLike) return { fixture: undefined }
+  const target = options as object
   let descriptor: PropertyDescriptor | undefined
   try {
-    descriptor = Object.getOwnPropertyDescriptor(options, "fixture")
+    descriptor = Object.getOwnPropertyDescriptor(target, "fixture")
   } catch {
     return { fixture: undefined, problem: "the fixture option must be an own data property and could not be read safely" }
   }
   if (descriptor === undefined) {
     let inherited = false
     try {
-      inherited = "fixture" in options
+      inherited = "fixture" in target
     } catch {
       inherited = true
     }

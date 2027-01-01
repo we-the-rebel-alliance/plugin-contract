@@ -2358,11 +2358,12 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
   test("public createHost defaults fetch status only when omitted and rejects present invalid status descriptors", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
-    const cases = ["omitted", "ok", "missing-sync", "missing-async", "missing-null-prototype", "getter", "setter", "void-accessor", "hidden", "null", "array", "number-string", "body-key", "secret-status", "large-number", "body-with-204"] as const
+    const cases = ["omitted", "ok", "missing-sync", "missing-async", "missing-null-prototype", "getter", "setter", "void-accessor", "hidden", "null", "array", "number-string", "body-key", "secret-status", "private-object", "cycle-status", "inherited-status", "large-number", "body-with-204"] as const
     let trial: (typeof cases)[number] = "omitted"
     let invoked = 0
     const secretStatus = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
     const largeStatus = 731240985
+    const privateStatusKey = "privatecanary"
     const fixture = syntheticProviderFixture({
       plugin: "fixture",
       accounts: [
@@ -2407,6 +2408,29 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
             return { body: { ...body, status: "open" } } as never
           case "secret-status":
             return { status: secretStatus, body } as never
+          case "private-object":
+            return {
+              status: {
+                [privateStatusKey]: () => {},
+                get nestedTrap() {
+                  invoked += 1
+                  return 1
+                },
+              },
+              body,
+            } as never
+          case "cycle-status": {
+            const cyclic: Record<string, unknown> = {}
+            cyclic["self"] = cyclic
+            return { status: cyclic, body } as never
+          }
+          case "inherited-status":
+            return Object.assign(Object.create({
+              get status() {
+                invoked += 1
+                return 200
+              },
+            }) as Record<string, unknown>, { body }) as never
           case "large-number":
             return { status: largeStatus, body } as never
           case "body-with-204":
@@ -2441,6 +2465,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         const exposedStatus = JSON.stringify({ reply, requests: synthetic!.requests.slice(requestsBefore), providerErrors: synthetic!.providerErrors })
         assert.equal(exposedStatus.includes(secretStatus), false, `${current}: malformed status marker never echoes`)
         assert.equal(exposedStatus.includes(String(largeStatus)), false, `${current}: malformed status number never echoes`)
+        assert.equal(exposedStatus.includes(privateStatusKey), false, `${current}: malformed status object keys never echo`)
         if (current === "body-with-204") {
           const requests = synthetic!.requests.slice(requestsBefore)
           assert.equal(requests.length, 1, "204 with body reports exactly one provider attempt")
@@ -3086,6 +3111,33 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       await inheritedRun.close()
     }
 
+    let callableGets = 0
+    const wrongFixture = syntheticProviderFixture({ plugin: "other" })
+    const callableOwnGetter = Object.assign(function () {}, { hosts: [] })
+    Object.defineProperty(callableOwnGetter, "fixture", {
+      enumerable: true,
+      get() {
+        callableGets += 1
+        return fixture
+      },
+    })
+    const callableGetterReport = await runConformance(directory, callableOwnGetter as never)
+    assert.ok(callableGetterReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error"))
+    assert.equal(callableGets, 0, "callable options fixture getter never ran")
+    assert.equal(existsSync(marker), false, "callable options fixture getter rejected before setup")
+    const callableInherited = Object.assign(function () {}, { hosts: [] })
+    Object.setPrototypeOf(callableInherited, { get fixture() { callableGets += 1; return fixture } })
+    const callableInheritedReport = await runConformance(directory, callableInherited as never)
+    assert.ok(callableInheritedReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error"))
+    assert.equal(callableGets, 0, "callable options inherited fixture getter never ran")
+    const callableData = Object.assign(function () {}, { hosts: [] })
+    Object.defineProperty(callableData, "fixture", { value: wrongFixture, enumerable: true, writable: true, configurable: true })
+    const callableDataReport = await runConformance(directory, callableData as never)
+    const callableFinding = callableDataReport.findings.find((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error")
+    assert.ok(callableFinding, callableDataReport.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.match(callableFinding?.message ?? "", /built for other, not fixture/)
+    assert.equal(existsSync(marker), false, "callable options invalid trusted fixture rejected before setup")
+
     let successFixtureGets = 0
     const successTarget = { version: "2.6.7", directory, pluginId: "fixture", manifest, fixture }
     const successOptions = new Proxy(successTarget, {
@@ -3100,6 +3152,135 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       assert.equal(successFixtureGets, 0, "createHost success path never re-reads options.fixture after descriptor validation")
     } finally {
       await successRun.close()
+    }
+  })
+
+  test("compiled dist public entries handle callable fixture options and malformed status metadata without leaks", { skip: skipHost, timeout: 120_000 }, async () => {
+    const compiledKit = (await import(pathToFileURL(join(root, "dist", "kit.js")).href)) as typeof import("../src/kit.ts")
+    const compiledConformance = (await import(pathToFileURL(join(root, "dist", "conformance.js")).href)) as typeof import("../src/conformance.ts")
+    const manifest = manifestOf(providerDirectory)
+    const wrongCompiledFixture = compiledConformance.syntheticProviderFixture({ plugin: "other" })
+    const callableOptions = Object.assign(function () {}, { hosts: [] as string[] })
+    Object.defineProperty(callableOptions, "fixture", { value: wrongCompiledFixture, enumerable: true, writable: true, configurable: true })
+    const report = await compiledConformance.runConformance(providerDirectory, callableOptions as never)
+    assert.equal(report.ok, false)
+    assert.ok(
+      report.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error" && /built for other, not fixture/.test(finding.message)),
+      report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"),
+    )
+    let callableGets = 0
+    const inheritedCallable = Object.assign(function () {}, { hosts: [] as string[] })
+    Object.setPrototypeOf(inheritedCallable, {
+      get fixture() {
+        callableGets += 1
+        return wrongCompiledFixture
+      },
+    })
+    const inheritedReport = await compiledConformance.runConformance(providerDirectory, inheritedCallable as never)
+    assert.ok(inheritedReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error" && /own data property/.test(finding.message)))
+    assert.equal(callableGets, 0, "compiled runConformance never invokes an inherited callable-options getter")
+
+    const wrongCompiledKitFixture = compiledKit.syntheticProviderFixture({ plugin: "other" })
+    const callableHost = Object.assign(function () {}, { version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest })
+    Object.defineProperty(callableHost, "fixture", { value: wrongCompiledKitFixture, enumerable: true, writable: true, configurable: true })
+    const callableHostRun = await compiledKit.createHost(callableHost as never)
+    try {
+      assert.match(callableHostRun.failure ?? "", /SYNTHETIC_FIXTURE_MISMATCH/)
+    } finally {
+      await callableHostRun.close()
+    }
+    let hostGetterGets = 0
+    const callableHostGetter = Object.assign(function () {}, { version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest })
+    Object.defineProperty(callableHostGetter, "fixture", {
+      enumerable: true,
+      get() {
+        hostGetterGets += 1
+        return wrongCompiledKitFixture
+      },
+    })
+    const callableHostGetterRun = await compiledKit.createHost(callableHostGetter as never)
+    try {
+      assert.match(callableHostGetterRun.failure ?? "", /the fixture option must be an own data property/)
+      assert.equal(hostGetterGets, 0, "compiled createHost never invokes a callable-options fixture getter")
+    } finally {
+      await callableHostGetterRun.close()
+    }
+
+    const statusCases = ["array", "object", "cycle", "inherited", "malformed"] as const
+    let statusMode: (typeof statusCases)[number] = "array"
+    let trapCalls = 0
+    const privateCanary = "PRIVATE_CANARY_STATUS_KEY_9f2a"
+    const marker = "EXAMPLE-INVALID-STATUS-NOT-FOR-DIAGNOSTICS"
+    const fixture = compiledKit.syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [
+        { alias: "work", credential: "synthetic-work-test", profile: {} },
+        { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+      ],
+      state: { posted: false },
+      fetch(_request, ctx) {
+        ctx.state["posted"] = true
+        ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1" })
+        const body = { id: "P1" }
+        switch (statusMode) {
+          case "array":
+            return { status: [marker], body } as never
+          case "object":
+            return {
+              status: {
+                [privateCanary]: () => {},
+                get nestedTrap() {
+                  trapCalls += 1
+                  return 1
+                },
+              },
+              body,
+            } as never
+          case "cycle": {
+            const cyclic: Record<string, unknown> = {}
+            cyclic["self"] = cyclic
+            return { status: cyclic, body } as never
+          }
+          case "inherited":
+            return Object.assign(Object.create({
+              get status() {
+                trapCalls += 1
+                return 200
+              },
+            }) as Record<string, unknown>, { body }) as never
+          default:
+            return { status: marker, body } as never
+        }
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await compiledKit.createHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic = run.synthetic as SyntheticRuntimeView
+      assert.ok(synthetic)
+      const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+      for (const current of statusCases) {
+        statusMode = current
+        trapCalls = 0
+        await synthetic.resetState()
+        const effectsBefore = synthetic.effects.length
+        const requestsBefore = synthetic.requests.length
+        const reply = await run.call("ask_read", { account: "work" }, { rules })
+        const requests = synthetic.requests.slice(requestsBefore)
+        assert.equal(reply.ok, false, `${current}: malformed status rejected`)
+        assert.equal(trapCalls, 0, `${current}: status traps and getters never run`)
+        assert.equal(synthetic.state["posted"], true, `${current}: state evidence preserved`)
+        assert.equal(synthetic.effects.length - effectsBefore, 1, `${current}: effect evidence preserved`)
+        assert.equal(requests.length, 1, `${current}: exactly one provider attempt`)
+        assert.equal(requests.filter((entry) => entry.ok).length, 0, `${current}: zero successful requests`)
+        assert.equal(requests[0]?.ok, false)
+        const exposed = JSON.stringify({ reply, requests, providerErrors: synthetic.providerErrors, state: synthetic.state, effects: synthetic.effects.slice(effectsBefore) })
+        assert.equal(exposed.includes(privateCanary), false, `${current}: private status object key never leaks`)
+        assert.equal(exposed.includes(marker), false, `${current}: malformed status value never leaks`)
+      }
+    } finally {
+      await run.close()
     }
   })
 

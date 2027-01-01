@@ -241,8 +241,9 @@ const report = await runConformance(pluginDir, {
   descriptors for accounts, profiles, state, inputs, tools and top-level fields before validation, ignoring inherited
   getters and rejecting accessors without invoking them while keeping adapter functions as functions. Valid data is
   cloned and frozen, and included in the fixture digest. Every public entry reads the fixture option once from an own
-  data descriptor before any spread, evidence digest, validation or serialization, rejects own or inherited accessors
-  before setup, and reuses that single validated fixture throughout. Reserved authority and execution keys (`access`,
+  data descriptor—for ordinary and callable options objects—before any spread, evidence digest, validation or
+  serialization, rejects own or inherited accessors and invalid trusted fixtures with evidence before setup, and reuses
+  that single validated fixture throughout. Reserved authority and execution keys (`access`,
   `accounts`, `allowUntestedHost`, `execution`) are refused at every depth in fixture options, and prototype keys
   (`__proto__`, `constructor`, `prototype`) and any `toJSON` key are refused for fixture options and MCP status, while
   ordinary JSON provider state, inputs, profiles and adapter results keep own keys such as these as data without
@@ -267,8 +268,9 @@ const report = await runConformance(pluginDir, {
   schema validation. Omitted
   response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
   invalid header names or values, bodies supplied with 204/205/304, and failed response construction stay failures;
-  malformed status metadata never echoes its value into errors or requests, and a request is marked successful only
-  after the Response is constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`
+  malformed status metadata is checked by its own descriptor before traversing provider data and never echoes its
+  value, keys or traps into errors or requests, and a request is marked successful only after the Response is
+  constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`
   with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted
   side meaning absent. Direct paths compare ordered values exactly; identity paths require exactly one matching entity
