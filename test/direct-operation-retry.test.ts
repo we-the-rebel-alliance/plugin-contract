@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, test } from "node:test"
 import { digestInput, type GrantClaims } from "../src/grant.ts"
-import { checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
+import { canonicalJson, checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
 import { digestValue, openExecutionJournal, type ExecutionBinding } from "../src/execution.ts"
 import { DECLINED_NEXT_STEP, methodEntries, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { makeHarness } from "./support/register-context.ts"
@@ -2829,6 +2829,7 @@ describe("durable intent identity and nested shortfall privacy", () => {
                   signIn: {
                     [`url-${operation}`]: "https://example.invalid",
                     nested: { [`url-${operation}`]: true },
+                    options: [{ [`url-${operation}`]: true }],
                   },
                 },
               }),
@@ -2873,6 +2874,356 @@ describe("durable intent identity and nested shortfall privacy", () => {
       }
       assert.equal(readFileSync(path).includes(key), false)
       assert.equal(readFileSync(path).includes("url-"), false)
+    })
+  })
+})
+
+
+describe("pre-validation privacy, raw-index safety and canonical intent evidence", () => {
+  test("nested private property names are refused before invalid-output diagnostics can persist or expose them", async () => {
+    await withTempJournal(async (path) => {
+      const inputSchema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const outputSchema = {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          nested: { type: "object", additionalProperties: { type: "integer" } },
+        },
+        required: ["ok"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+      })
+      const key = "nested-invalid-key-31"
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: outputSchema,
+          run: async (input) => ((runs += 1), { ok: true, nested: { [String(input["operation_id"])]: "not-an-integer" } }),
+        }),
+        { execution: { journal } },
+      )
+      try {
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context()),
+          (error: unknown) =>
+            error instanceof Error &&
+            /SCHEMA_VIOLATION/.test(error.message) &&
+            error.message.includes("private input value") &&
+            !error.message.includes(key) &&
+            !error.message.includes("nested-invalid"),
+        )
+        assert.equal(runs, 1)
+        const checked = new DatabaseSync(path)
+        try {
+          const row = checked.prepare("SELECT state, result_json, failure_json FROM executions").get() as { readonly state: string; readonly result_json: string | null; readonly failure_json: string | null }
+          assert.equal(row.state, "uncertain")
+          assert.equal(row.result_json, null)
+          assert.equal(row.failure_json?.includes(key) ?? false, false)
+          assert.equal(JSON.stringify(row).includes(key), false)
+        } finally {
+          checked.close()
+        }
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context()), /PLAN_USED/)
+        assert.equal(runs, 1)
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      assert.equal(readFileSync(path).includes(key), false)
+    })
+  })
+
+  test("opening an old journal does not create a new durable plaintext copy of raw caller keys", async () => {
+    await withTempJournal(async (path) => {
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: DIRECT_INPUT }
+      })
+      const hash = manifestHash(own)
+      const key = "raw-key-no-index-copy-52"
+      const oldJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      try {
+        const begun = oldJournal.beginDirect({
+          authoritySource: "plugin-local",
+          operationId: key,
+          package: "demo",
+          plugin: "demo",
+          manifest: hash,
+          previewMethod: "direct_write",
+          commitMethod: "direct_write",
+          capability: "demo.direct_write",
+          consumer: "build",
+          account: "default",
+          principal: null,
+          effects: ["irreversible"],
+          input: { operation_id: key, target: "button" },
+        })
+        assert.ok(begun.ok && begun.kind === "executing")
+        if (begun.ok && begun.kind === "executing") {
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true }).ok, true)
+        }
+      } finally {
+        oldJournal.close()
+      }
+      // Simulate a prior on-disk layout without the new boolean suspect index and without the old key-bearing index.
+      const pre = new DatabaseSync(path)
+      try {
+        pre.exec("DROP INDEX IF EXISTS executions_suspect_intent")
+        pre.exec("DROP INDEX IF EXISTS executions_intent_operation_id")
+      } finally {
+        pre.close()
+      }
+      const countKey = (): number => {
+        let count = 0
+        for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) count += readFileSync(file).toString("latin1").split(key).length - 1
+        return count
+      }
+      const before = countKey()
+      const reopened = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      reopened.close()
+      const after = countKey()
+      assert.ok(before >= 3)
+      assert.equal(after, before, "opening a journal adds no new durable copy of the raw caller key")
+      const checked = new DatabaseSync(path, { readOnly: true })
+      try {
+        const indexes = checked.prepare("PRAGMA index_list(executions)").all() as { readonly name: string }[]
+        assert.equal(indexes.some((index) => index.name === "executions_intent_operation_id"), false)
+        assert.ok(indexes.some((index) => index.name === "executions_suspect_intent"))
+      } finally {
+        checked.close()
+      }
+      const live = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: live })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: DIRECT_INPUT, output: OBJECT, run: async () => ((runs += 1), { ok: true, fresh: true }) }),
+        { execution: { journal: live } },
+      )
+      try {
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context())).output, { ok: true })
+        assert.equal(runs, 0, "the old success still replays from the indexed legacy identity")
+      } finally {
+        await registration.dispose()
+        live.close()
+      }
+    })
+  })
+
+  test("duplicate, escaped, missing-grant and timestamp-corrupt intent evidence refuses old and current successes", async () => {
+    await withTempJournal(async (path) => {
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: DIRECT_INPUT }
+      })
+      const hash = manifestHash(own)
+      const now = 1_800_000_000_000
+      const legacyKeys = [
+        "intent-dup-legacy-a",
+        "intent-dup-legacy-b",
+        "intent-escaped-legacy",
+        "intent-no-grant-legacy",
+        "intent-old-time-legacy",
+        "intent-nested-legacy",
+        "intent-null-legacy",
+        "intent-invalid-legacy",
+        "intent-missing-op-legacy",
+        "intent-both-changed-legacy",
+        "intent-both-changed-dup-legacy",
+        "intent-both-changed-escaped-legacy",
+      ]
+      const currentKeys = [
+        "intent-dup-current-a",
+        "intent-dup-current-b",
+        "intent-no-grant-current",
+        "intent-old-time-current",
+        "intent-null-current",
+        "intent-invalid-current",
+        "intent-missing-op-current",
+        "intent-both-changed-current",
+      ]
+      const bindingOf = (operationId: string) => ({
+        authoritySource: "plugin-local" as const,
+        operationId,
+        package: "demo",
+        plugin: "demo",
+        manifest: hash,
+        previewMethod: "direct_write",
+        commitMethod: "direct_write",
+        capability: "demo.direct_write",
+        consumer: "build",
+        account: "default",
+        principal: null,
+        effects: ["irreversible"] as const,
+      })
+      const oldJournal = openExecutionJournal({ path, now: () => now })
+      try {
+        for (const key of legacyKeys) {
+          const begun = oldJournal.beginDirect({ ...bindingOf(key), input: { operation_id: key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, damaged: true }).ok, true)
+        }
+        for (const key of currentKeys) {
+          const opaque = `direct-op:local:${digestValue({ domain: "plugin-local", key })}`
+          const begun = oldJournal.beginDirect({ ...bindingOf(opaque), input: { operation_id: key, target: "button" } })
+          assert.ok(begun.ok && begun.kind === "executing")
+          if (!begun.ok || begun.kind !== "executing") return
+          assert.equal(oldJournal.beginDispatch(begun.claim).ok, true)
+          assert.equal(oldJournal.complete(begun.claim, { ok: true, damaged: true }).ok, true)
+        }
+      } finally {
+        oldJournal.close()
+      }
+      const db = new DatabaseSync(path)
+      try {
+        const storedOperation = (operation: string): string =>
+          currentKeys.includes(operation) ? `direct-op:local:${digestValue({ domain: "plugin-local", key: operation })}` : operation
+        const getIntent = (operation: string): { readonly plan_id: string; readonly intent: string } => {
+          const row = db.prepare("SELECT plan_id, intent_json FROM executions WHERE operation_id = ?").get(storedOperation(operation)) as { readonly plan_id: string; readonly intent_json: string }
+          return { plan_id: row.plan_id, intent: row.intent_json }
+        }
+        const setIntent = (operation: string, intent: string): void => {
+          const row = getIntent(operation)
+          db.prepare("UPDATE executions SET intent_json = ? WHERE plan_id = ?").run(intent, row.plan_id)
+        }
+        for (const [operation, duplicate] of [
+          ["intent-dup-legacy-a", "duplicate-value"],
+          ["intent-dup-current-a", "duplicate-value"],
+          ["intent-dup-legacy-b", "duplicate-same"],
+          ["intent-dup-current-b", "duplicate-same"],
+        ] as const) {
+          const row = getIntent(operation)
+          const escaped = JSON.stringify(storedOperation(operation)).slice(1, -1)
+          const replacement =
+            duplicate === "duplicate-value"
+              ? `"operation_id":"different-identity","operation_id":"${escaped}"`
+              : `"operation_id":"${escaped}","operation_id":"${escaped}"`
+          setIntent(operation, row.intent.replace(`"operation_id":"${escaped}"`, replacement))
+        }
+        {
+          const operation = "intent-escaped-legacy"
+          const row = getIntent(operation)
+          const escaped = JSON.stringify(storedOperation(operation)).slice(1, -1)
+          const alternateKey = '"operation_\\u0069d"'
+          setIntent(operation, row.intent.replace(`"operation_id":"${escaped}"`, `${alternateKey}:"different","operation_id":"${escaped}"`))
+        }
+        for (const operation of ["intent-no-grant-legacy", "intent-no-grant-current"]) {
+          const row = getIntent(operation)
+          const parsed = JSON.parse(row.intent) as Record<string, unknown>
+          delete parsed["grant_jti"]
+          setIntent(operation, canonicalJson(parsed))
+        }
+        for (const operation of ["intent-old-time-legacy", "intent-old-time-current"]) {
+          const row = getIntent(operation)
+          const parsed = JSON.parse(row.intent) as Record<string, unknown>
+          parsed["at"] = Number(parsed["at"]) - 1
+          setIntent(operation, canonicalJson(parsed))
+        }
+        {
+          const operation = "intent-nested-legacy"
+          const row = getIntent(operation)
+          const parsed = JSON.parse(row.intent) as Record<string, unknown>
+          parsed["nested"] = { duplicate: 1 }
+          const corrupted = canonicalJson(parsed).replace('{"duplicate":1}', '{"duplicate":1,"duplicate":2}')
+          setIntent(operation, corrupted)
+        }
+        for (const operation of ["intent-null-legacy", "intent-null-current"]) {
+          const row = getIntent(operation)
+          db.prepare("UPDATE executions SET intent_json = NULL WHERE plan_id = ?").run(row.plan_id)
+        }
+        for (const operation of ["intent-invalid-legacy", "intent-invalid-current"]) {
+          const row = getIntent(operation)
+          db.prepare("UPDATE executions SET intent_json = ? WHERE plan_id = ?").run("{not valid json", row.plan_id)
+        }
+        for (const operation of ["intent-missing-op-legacy", "intent-missing-op-current"]) {
+          const row = getIntent(operation)
+          const parsed = JSON.parse(row.intent) as Record<string, unknown>
+          delete parsed["operation_id"]
+          setIntent(operation, canonicalJson(parsed))
+        }
+        for (const [index, operation] of ["intent-both-changed-legacy", "intent-both-changed-current"].entries()) {
+          const row = getIntent(operation)
+          const changedPlan = `direct:${String(index).padStart(43, "z")}`
+          db.prepare("UPDATE executions SET operation_id = ?, plan_id = ? WHERE plan_id = ?").run(`changed-${operation}`, changedPlan, row.plan_id)
+        }
+        {
+          const operation = "intent-both-changed-dup-legacy"
+          const row = getIntent(operation)
+          const escaped = JSON.stringify(operation).slice(1, -1)
+          const changed = "changed-first-identity"
+          const intent = row.intent.replace(
+            `"operation_id":"${escaped}"`,
+            `"operation_id":"${changed}","operation_id":"${escaped}"`,
+          )
+          const changedPlan = `direct:${"y".repeat(43)}`
+          db.prepare("UPDATE executions SET operation_id = ?, plan_id = ?, intent_json = ? WHERE plan_id = ?").run(changed, changedPlan, intent, row.plan_id)
+        }
+        {
+          const operation = "intent-both-changed-escaped-legacy"
+          const row = getIntent(operation)
+          const escaped = JSON.stringify(operation).slice(1, -1)
+          const changed = "changed-escaped-identity"
+          const intent = row.intent.replace(
+            `"operation_id":"${escaped}"`,
+            `"operation_\\u0069d":"${changed}","operation_id":"${escaped}"`,
+          )
+          const changedPlan = `direct:${"x".repeat(43)}`
+          db.prepare("UPDATE executions SET operation_id = ?, plan_id = ?, intent_json = ? WHERE plan_id = ?").run(changed, changedPlan, intent, row.plan_id)
+        }
+      } finally {
+        db.close()
+      }
+
+      const journal = openExecutionJournal({ path, now: () => now })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({ input: DIRECT_INPUT, output: OBJECT, run: async () => ((runs += 1), { ok: true, fresh: true }) }),
+        { execution: { journal } },
+      )
+      try {
+        for (const key of [...legacyKeys, ...currentKeys]) {
+          await assert.rejects(
+            h.tools.get("demo_direct_write")!.tool.execute({ operation_id: key, target: "button" }, context()),
+            (error: unknown) =>
+              error instanceof Error &&
+              /PLAN_USED/.test(error.message) &&
+              !error.message.includes(key) &&
+              !error.message.includes("damaged") &&
+              !error.message.includes("fresh"),
+          )
+        }
+        assert.equal(runs, 0)
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "clean-independent-key", target: "button" }, context())).output, { ok: true, fresh: true })
+        assert.equal(runs, 1)
+        const checked = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = checked.prepare("SELECT operation_id, state, result_json FROM executions").all() as { readonly operation_id: string | null; readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, legacyKeys.length + currentKeys.length + 1)
+          assert.equal(rows.filter((row) => row.result_json !== null && row.result_json.includes("fresh")).length, 1)
+        } finally {
+          checked.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
     })
   })
 })

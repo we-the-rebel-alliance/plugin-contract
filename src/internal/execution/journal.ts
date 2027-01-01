@@ -1014,25 +1014,183 @@ function matchesLegacyDirectRequest(row: Row, binding: NormalizedBinding, inputD
   return sameJson([...(context.effects ?? [])], JSON.parse(row.effects_json))
 }
 
-/** Whether a direct row's durable intent JSON agrees with every redundant row binding it stores. */
+interface ParsedIntentJson {
+  readonly ok: true
+  readonly value: unknown
+  readonly duplicate: boolean
+  readonly rootOperationIds: readonly string[]
+}
+
+/** Strict JSON tokenizer/parser for durable intent evidence, noting duplicate decoded keys and root operation ids. */
+function parseIntentJsonText(text: string): ParsedIntentJson | { readonly ok: false } {
+  let index = 0
+  let duplicate = false
+  const rootOperationIds: string[] = []
+  const fail = (): never => {
+    throw new Error("invalid JSON")
+  }
+  const skip = (): void => {
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+  }
+  const parseString = (): string => {
+    if (text[index] !== '"') fail()
+    const start = index
+    index += 1
+    while (index < text.length) {
+      const char = text[index]!
+      if (char === '"') {
+        index += 1
+        try {
+          return JSON.parse(text.slice(start, index)) as string
+        } catch {
+          return fail()
+        }
+      }
+      if (char === "\\") {
+        index += 1
+        if (index >= text.length) fail()
+        const escape = text[index]!
+        if (escape === "u") {
+          index += 1
+          for (let step = 0; step < 4; step += 1) {
+            if (!/[0-9a-fA-F]/.test(text[index] ?? "")) fail()
+            index += 1
+          }
+        } else if ('"\\/bfnrt'.includes(escape)) {
+          index += 1
+        } else {
+          fail()
+        }
+        continue
+      }
+      if (char.charCodeAt(0) < 0x20) fail()
+      index += 1
+    }
+    return fail()
+  }
+  const parseNumber = (): number => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index))
+    if (match === null) return fail()
+    index += match[0].length
+    const held = Number(match[0])
+    if (!Number.isFinite(held)) return fail()
+    return held
+  }
+  const parseValue = (root: boolean): unknown => {
+    skip()
+    const char = text[index]
+    if (char === '"') return parseString()
+    if (char === "{") {
+      index += 1
+      skip()
+      const value: Record<string, unknown> = {}
+      const seen = new Set<string>()
+      if (text[index] === "}") {
+        index += 1
+        return value
+      }
+      for (;;) {
+        skip()
+        if (text[index] !== '"') fail()
+        const key = parseString()
+        if (seen.has(key)) duplicate = true
+        seen.add(key)
+        skip()
+        if (text[index] !== ":") fail()
+        index += 1
+        const held = parseValue(false)
+        if (root && key === "operation_id" && typeof held === "string") rootOperationIds.push(held)
+        Object.defineProperty(value, key, { value: held, enumerable: true, configurable: true, writable: true })
+        skip()
+        if (text[index] === ",") {
+          index += 1
+          continue
+        }
+        if (text[index] === "}") {
+          index += 1
+          break
+        }
+        fail()
+      }
+      return value
+    }
+    if (char === "[") {
+      index += 1
+      skip()
+      const value: unknown[] = []
+      if (text[index] === "]") {
+        index += 1
+        return value
+      }
+      for (;;) {
+        value.push(parseValue(false))
+        skip()
+        if (text[index] === ",") {
+          index += 1
+          continue
+        }
+        if (text[index] === "]") {
+          index += 1
+          break
+        }
+        fail()
+      }
+      return value
+    }
+    for (const [token, held] of [["true", true], ["false", false], ["null", null]] as const) {
+      if (text.startsWith(token, index)) {
+        index += token.length
+        return held
+      }
+    }
+    if (char === "-" || (char !== undefined && char >= "0" && char <= "9")) return parseNumber()
+    return fail()
+  }
+  try {
+    const value = parseValue(true)
+    skip()
+    if (index !== text.length) return { ok: false }
+    return { ok: true, value, duplicate, rootOperationIds }
+  } catch {
+    return { ok: false }
+  }
+}
+
+const DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"] as const
+
+/**
+ * Partial-index predicate and boolean expression for rows needing the legacy/corrupt fallback lookup. The index stores
+ * only the constant 1 for suspect rows, never an operation id or caller key; it flags mismatched/missing identifiers and
+ * intent text whose operation key is missing, duplicated or escaped so the strict JS parser can disambiguate it.
+ */
+const SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL AND json_valid(intent_json)"
+const SUSPECT_INTENT_EXPRESSION =
+  "CASE WHEN json_extract(intent_json, '$.operation_id') IS NOT NULL AND (operation_id IS NULL OR operation_id != json_extract(intent_json, '$.operation_id') OR plan_id NOT LIKE 'direct:%' OR length(plan_id) NOT IN (43, 50) OR instr(intent_json, '\"operation_id\":') = 0 OR length(intent_json) - length(replace(intent_json, '\"operation_id\":', '')) != length('\"operation_id\":') OR instr(intent_json, '\\u') > 0) THEN 1 END"
+const SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`
+
+/** Whether a direct row's durable intent JSON agrees canonically with every redundant row binding it stores. */
 function directIntentMatchesRow(row: Row): boolean {
   if (row.intent_json === null) return false
-  let parsed: unknown
+  const parsed = parseIntentJsonText(row.intent_json)
+  if (!parsed.ok || parsed.duplicate) return false
+  if (parsed.value === null || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return false
   try {
-    parsed = JSON.parse(row.intent_json)
+    if (canonicalJson(parsed.value) !== row.intent_json) return false
   } catch {
     return false
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false
-  const intent = parsed as Record<string, unknown>
+  const intent = parsed.value as Record<string, unknown>
+  if (Object.keys(intent).length !== DIRECT_INTENT_KEYS.length) return false
+  for (const key of DIRECT_INTENT_KEYS) if (!Object.hasOwn(intent, key)) return false
   if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false
-  if (intent["method"] !== row.commit_method) return false
-  if (intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false
-  if ((intent["action"] ?? null) !== (row.action ?? null)) return false
-  if (intent["input_digest"] !== row.input_digest) return false
-  if ((intent["context_digest"] ?? null) !== (row.context_digest ?? null)) return false
-  if ((intent["grant_jti"] ?? null) !== (row.grant_jti ?? null)) return false
-  if ((intent["authority_source"] ?? null) !== (row.authority_source ?? null)) return false
+  if (typeof intent["method"] !== "string" || intent["method"] !== row.commit_method) return false
+  if (typeof intent["capability"] !== "string" || intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false
+  if (intent["action"] !== row.action) return false
+  if (typeof intent["input_digest"] !== "string" || intent["input_digest"] !== row.input_digest) return false
+  if (intent["context_digest"] !== row.context_digest) return false
+  if (intent["grant_jti"] !== row.grant_jti) return false
+  if (intent["authority_source"] !== row.authority_source) return false
+  if (typeof intent["at"] !== "number" || !Number.isFinite(intent["at"]) || intent["at"] !== row.created_at) return false
   let effects: unknown
   try {
     effects = JSON.parse(row.effects_json)
@@ -1193,8 +1351,9 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       throw error
     }
   }
+  db.exec("DROP INDEX IF EXISTS executions_intent_operation_id")
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL")
-  db.exec("CREATE INDEX IF NOT EXISTS executions_intent_operation_id ON executions(json_extract(intent_json, '$.operation_id')) WHERE intent_json IS NOT NULL AND json_valid(intent_json)")
+  db.exec(`CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`)
   const checkpointTruncate = (): void => {
     try {
       db.exec("PRAGMA busy_timeout = 0")
@@ -1930,10 +2089,24 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         for (const expectedOperationId of expectedOperationIds) {
           candidateClauses.push("operation_id = ?")
           candidateParams.push(expectedOperationId)
-          candidateClauses.push("(intent_json IS NOT NULL AND json_valid(intent_json) AND json_extract(intent_json, '$.operation_id') = ?)")
-          candidateParams.push(expectedOperationId)
         }
-        const candidates = db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams) as unknown as Row[]
+        const candidateMap = new Map<string, Row>()
+        for (const row of db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams) as unknown as Row[]) {
+          candidateMap.set(row.plan_id, row)
+        }
+        if (priorOperationId !== undefined) {
+          const hasSuspect = db.prepare(`SELECT 1 FROM executions WHERE ${SUSPECT_INTENT_PREDICATE} LIMIT 1`).get()
+          if (hasSuspect !== undefined) {
+            const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all() as unknown as Row[]
+            for (const row of suspectRows) {
+              if (row.intent_json === null) continue
+              const parsedIntent = parseIntentJsonText(row.intent_json)
+              if (!parsedIntent.ok) continue
+              if (parsedIntent.rootOperationIds.some((held) => expectedOperationIds.has(held))) candidateMap.set(row.plan_id, row)
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()]
         if (candidates.length > 1) {
           return refuse(
             "PLAN_USED",

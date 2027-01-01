@@ -28,7 +28,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-GDFY4Y5R.js";
+} from "./chunks/chunk-564GCB2P.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -2010,6 +2010,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         collectSecretStrings(extracted.secret, secretStrings);
         previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
       }
+    }
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(publicResult(rawResult), entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`);
     }
     const checkedValue = checkedOutput(entry, resultToValidate);
     const rawPublic = publicResult(checkedValue);

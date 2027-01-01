@@ -1419,6 +1419,9 @@ export async function execute(
         previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) }
       }
     }
+    if (entry.item.operationIdField !== undefined && privateEchoInOutput(publicResult(rawResult), entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
+    }
     const checkedValue = checkedOutput(entry, resultToValidate)
     const rawPublic = publicResult(checkedValue)
     if (resolvedCredential !== undefined && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
