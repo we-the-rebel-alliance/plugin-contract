@@ -17643,7 +17643,12 @@ function stateTransitionProblem(before, after, expected) {
   }
   return identitySideProblem("before", beforeLocation, hasBefore, transition.before, transition.path, transition.identity) ?? identitySideProblem("after", afterLocation, hasAfter, transition.after, transition.path, transition.identity);
 }
-async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence2) {
+function syntheticAccountMethod(manifest) {
+  return manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny" ? "probe" : Object.entries(manifest.methods).find(
+    ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === void 0 && item.plans !== true && item.effect !== "deny"
+  )?.[0];
+}
+async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence2, options = {}) {
   const findings = [];
   const checks = /* @__PURE__ */ new Set();
   const synthetic = run.synthetic;
@@ -18207,9 +18212,8 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
     await proveUncertain(method, () => run.call(method, input.input, { rules: askRules(action), askProbe: "uncertain" }), expected);
   }
   if (manifest.accounts !== void 0 && context.aliases.length > 0) {
-    const method = manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny" ? "probe" : Object.entries(manifest.methods).find(
-      ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === void 0 && item.plans !== true && item.effect !== "deny"
-    )?.[0];
+    const method = syntheticAccountMethod(manifest);
+    const accountProbe = (alias) => options.distinguishAccountProbes === true ? `fixture-account:${alias}` : `account:${alias}`;
     if (method !== void 0) {
       checks.add("T1.accounts");
       for (const alias of context.aliases) {
@@ -18220,7 +18224,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
             fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`
           });
           findings.push(missing);
-          evidence2?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method });
+          evidence2?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: accountProbe(alias), status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method });
           continue;
         }
         const beforeFindings = findings.length;
@@ -18256,7 +18260,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
         recordStepEvidence(evidence2, findings, beforeFindings, {
           check: "T1.accounts",
           path: `capabilities.methods.${method}.accounts`,
-          probe: `account:${alias}`,
+          probe: accountProbe(alias),
           host: run.version,
           effectMethod: method,
           before: beforeSnapshot,
@@ -19513,7 +19517,9 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...askEffects.findings);
     let effectChecks = [];
     if (fixture !== void 0) {
-      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence2);
+      const syntheticMethod = syntheticAccountMethod(manifest);
+      const collision = options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 && syntheticMethod !== void 0 && syntheticMethod === accountMethodFor(manifest, options.accountMethod);
+      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence2, { distinguishAccountProbes: collision });
       findings.push(...effects.findings);
       effectChecks = effects.checks;
       const mcp = await mcpMutationFindings(manifest, run, fixture, aliases, evidence2);
@@ -20261,9 +20267,12 @@ async function grantAliasFindings(manifest, run, aliases, hasFixture = false, un
   }
   return findings;
 }
+function accountMethodFor(manifest, preferred) {
+  return preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
+}
 async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor, hasFixture = false, unproven = [], evidence2) {
   if (manifest.accounts === void 0 || aliases.length < 2) return [];
-  const method = preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
+  const method = accountMethodFor(manifest, preferred);
   if (method === void 0) return [];
   const findings = [];
   const recordStep = (beforeFindings, probe, path, before, cause, reason, failureCode) => {
