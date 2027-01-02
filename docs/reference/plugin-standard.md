@@ -74,7 +74,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
 | Default branch | `master`, protected by an org ruleset: PRs only, required check `ci`, linear history |
 | Owners | `CODEOWNERS`: the plugin's maintainer plus the contract maintainers for `package.json`, `AGENTS.md` and `docs/` |
 | Topics | `opencode-plugin`, `plugin-contract`, `<vendor>` |
-| Releases | annotated `beta-v0.0.N` tags from `0.0.0-beta`, built in CI by `plugin-kit release` |
+| Releases | annotated monotonic plain `vX.Y.Z` tags from a plain `X.Y.Z` version (Decision 0092), built in CI by `plugin-kit release` |
 | Issues | labels from the org's label set; `plugin-contract` issues are filed in the contract repository |
 
 ## 2. Layout
@@ -115,7 +115,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 2, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.6.7", "@opencode/sdk": "2.6.7", "@opencode/client": "2.6.7",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.8.4",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -175,7 +175,7 @@ the schema and checks that the defaults validate.
 
 ## 6. Documentation
 
-All docs are written fresh for 0.0.0-beta, in plain English, for two readers: a person installing the plugin, and an agent
+All docs are written fresh for the current release, in plain English, for two readers: a person installing the plugin, and an agent
 working in the repository. Sections marked *generated* are written by `plugin-kit docs` from the manifest between markers,
 and CI fails when they drift.
 
@@ -186,7 +186,7 @@ and CI fails when they drift.
 | `docs/capabilities.md` | sources, actions, methods with class and operations, bus events *(generated)*, plus a hand-written note per capability |
 | `docs/accounts.md` | the mechanism (integration or MCP), profile fields *(generated)*, sign-in per alias, how to pick an account in a call |
 | `docs/configuration.md` | the options *(generated)* and examples |
-| `docs/architecture.md` | layers, the provider client, what is cached, which OpenCode APIs are used |
+| `docs/architecture.md` or `docs/development/architecture.md` | layers, the provider client, what is cached, which OpenCode APIs are used; either path is accepted |
 | `docs/automations.md` | the timer recipe for each events source, using `tools.<name>.events_list` with a cursor in state, and the suggested cadence *(generated)* |
 | `docs/security.md` | what leaves the machine, scopes requested, redaction, the plan/commit flow |
 | `CHANGELOG.md` | starts at `0.0.0`; one section per release, written by `plugin-kit release` |
@@ -300,6 +300,6 @@ From `AGENTS.template.md`, kept current with the code. The kit checks that its r
 - [ ] Docs, skills and AGENTS.md written fresh; generated sections match.
 - [ ] T0 and T1 pass, including the catalogue test `T1.telemetry`: within the fixed-context budget, no pinned method
   without evidence, no per-request hook.
-- [ ] `plugin-kit check` green; clean `v0.0.N` release (or monotonic `vX.Y.Z` per Decision 0092) published with `SHA256SUMS` and `conformance.json`, and `host.tested: ["2.6.7"]` recorded once verified on stock OpenCode `2.6.7`.
+- [ ] `plugin-kit check` green; clean monotonic `vX.Y.Z` release per Decision 0092 published with `SHA256SUMS` and `conformance.json`, and `host.tested: ["2.6.7"]` recorded once verified on stock OpenCode `2.6.7`.
 - [ ] Listed in plugin-contract's `SUPPORTED.md` at the matching version.
 
