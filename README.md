@@ -136,6 +136,7 @@ bundles only what it imports.
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
 | `execution` | both | durable execution record, single-use grant ledger, status lookup and the authenticated host adapter | [execution](docs/reference/execution.md) |
 | `host-work` | both | shared Computer-fetches-work pull wire, four-outcome result schemas and RFC 8785 JCS choice digest | [host-work](docs/reference/host-work.md) |
+| `sync-observation` | both | passive local sync snapshots and host authority checks | [sync-observation](docs/reference/sync-observation.md) |
 | `presentation` | both | provider metadata, icon references, verified connection state and a neutral browser renderer | [presentation](docs/reference/presentation.md) |
 | `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |

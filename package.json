@@ -143,6 +143,10 @@
       "types": "./dist/sign-in.d.ts",
       "default": "./dist/sign-in.js"
     },
+    "./sync-observation": {
+      "types": "./dist/sync-observation.d.ts",
+      "default": "./dist/sync-observation.js"
+    },
     "./telemetry": {
       "types": "./dist/telemetry.d.ts",
       "default": "./dist/telemetry.js"

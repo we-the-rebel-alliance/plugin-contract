@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "sign_in_required"
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 8640000000000000
+        },
+        "lastPassAt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 8640000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "waiting": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "storageFull": {
+          "type": "boolean"
+        },
+        "ageMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 45000
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "observedAt",
+        "lastPassAt",
+        "waiting",
+        "approvals",
+        "storageFull",
+        "ageMs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "inactive",
+            "uninitialised",
+            "unknown"
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 8640000000000000
+        },
+        "ageMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 45000
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "observedAt",
+        "ageMs"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "unsupported",
+            "unavailable",
+            "stale"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

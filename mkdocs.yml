@@ -122,6 +122,7 @@ nav:
           - grant: reference/grant.md
           - execution: reference/execution.md
           - host-work: reference/host-work.md
+          - sync-observation: reference/sync-observation.md
           - presentation: reference/presentation.md
           - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md

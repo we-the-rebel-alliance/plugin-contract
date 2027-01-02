@@ -1,10 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   fromJSONSchema
-} from "./chunk-X56YRRWL.js";
+} from "./chunk-FXZCQFHI.js";
 import {
   toJSONSchema
-} from "./chunk-2UPJXCU7.js";
+} from "./chunk-EZPP4GLM.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";

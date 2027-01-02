@@ -1,34 +1,40 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import "./chunks/chunk-ECEAYW5Z.js";
 import {
+  SYNC_OBSERVATION_DISCOVERY_SCHEMA,
+  SYNC_OBSERVATION_REQUEST_SCHEMA,
+  SYNC_OBSERVATION_SCHEMA,
+  SYNC_OBSERVATION_SNAPSHOT_SCHEMA
+} from "./chunks/chunk-XLIUNM5A.js";
+import {
   HINT_SCHEMA
-} from "./chunks/chunk-NDS3NX2Y.js";
+} from "./chunks/chunk-EKNQXUD2.js";
 import {
   HOST_WORK_ENVELOPE_SCHEMA,
   HOST_WORK_RESULT_SCHEMA,
   HOST_WORK_WAITING_SCHEMA
-} from "./chunks/chunk-NSAZFEG7.js";
+} from "./chunks/chunk-HA7WAQVR.js";
 import {
   PRESENTATION_SCHEMA
-} from "./chunks/chunk-BAER5QII.js";
+} from "./chunks/chunk-67VYUSJ6.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-LSMX35RK.js";
+} from "./chunks/chunk-A5KZCLGP.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-KLDYWWE6.js";
+import "./chunks/chunk-WFE2H53T.js";
 import {
   AUDIT_RECORD_SCHEMA,
   BRICK_CATALOGUE_SCHEMA,
   COST_LINE_SCHEMA,
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-2HYOMBZT.js";
+} from "./chunks/chunk-XPOTL2QW.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-V3T7KZXA.js";
-import "./chunks/chunk-6IW6MCE7.js";
+} from "./chunks/chunk-RW3R2E4F.js";
+import "./chunks/chunk-PX3LYNLV.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-D2G3UR3D.js";
+} from "./chunks/chunk-O7GMSOU4.js";
 import "./chunks/chunk-OEGEIO4J.js";
 import "./chunks/chunk-L5LIVR7G.js";
 import "./chunks/chunk-APLWWAYC.js";
@@ -39,22 +45,22 @@ import {
   EVENT_SCHEMA,
   PAGE_SCHEMA,
   REMOVAL_SCHEMA
-} from "./chunks/chunk-LIVEREO5.js";
+} from "./chunks/chunk-HMXZL5YX.js";
 import "./chunks/chunk-IGIPZYRA.js";
 import "./chunks/chunk-C5BCA6AI.js";
 import "./chunks/chunk-6KQAGICJ.js";
 import {
   jsonSchemaValidator,
   validator
-} from "./chunks/chunk-CNJQ3PVG.js";
-import "./chunks/chunk-X56YRRWL.js";
+} from "./chunks/chunk-IQBLFXNI.js";
+import "./chunks/chunk-FXZCQFHI.js";
 import {
   _enum,
   boolean,
   literal,
   object,
   string
-} from "./chunks/chunk-2UPJXCU7.js";
+} from "./chunks/chunk-EZPP4GLM.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/internal/schema/facts.ts
@@ -104,6 +110,10 @@ var SCHEMAS = [
   HOST_WORK_ENVELOPE_SCHEMA,
   HOST_WORK_WAITING_SCHEMA,
   HOST_WORK_RESULT_SCHEMA,
+  SYNC_OBSERVATION_DISCOVERY_SCHEMA,
+  SYNC_OBSERVATION_REQUEST_SCHEMA,
+  SYNC_OBSERVATION_SNAPSHOT_SCHEMA,
+  SYNC_OBSERVATION_SCHEMA,
   AUDIT_SCHEMA,
   TELEMETRY_EVENT_SCHEMA,
   AUDIT_RECORD_SCHEMA,

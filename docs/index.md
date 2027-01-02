@@ -48,6 +48,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.
 - [execution](reference/execution.md): the durable execution record, single-use grant ledger, status lookup and authenticated host adapter.
 - [host-work](reference/host-work.md): the shared Computer-fetches-work pull wire, four-outcome result schemas and RFC 8785 JCS choice digest.
+- [sync-observation](reference/sync-observation.md): passive sync health for an authorised Computer.
 - [hints](reference/hints.md): the generic hint file a source may ship for a model-based consumer.
 - [schemas](reference/schemas.md): every JSON Schema the package publishes, by name.
 - [release](reference/release.md): the beta tag grammar, staged dependency pins, release manifests, sums and publication receipts.
