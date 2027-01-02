@@ -29,7 +29,7 @@ import { effectForMethod, evaluate, isMutatingMethod, serverOf, sessionRules, to
 import { isMcpSpending } from "../../access/rules.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
-import { syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
+import { fixtureOptionsProblems, readSyntheticFixtureOption, syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
 import type { RecordedPrincipalCase } from "./fixture.ts"
 import { principalCaseFindings } from "./principals.ts"
 import { error, recordUnproven, warning, type Finding, type UnprovenCheck } from "./report.ts"
@@ -102,17 +102,35 @@ export interface HostInspectOptions {
   readonly evidence?: EvidenceSink | undefined
 }
 
+/** One compatibility policy for bare recorded aliases at host startup and cursor restart. */
+export function bareHostAliasPolicy(
+  manifest: Manifest,
+  aliases: readonly string[],
+): { readonly accounts?: Record<string, Record<string, never>>; readonly aliases: readonly string[]; readonly unavailable: boolean } {
+  if (aliases.length === 0) return { aliases: [], unavailable: false }
+  const accounts = Object.fromEntries(aliases.map((alias) => [alias, {} as Record<string, never>]))
+  const problems = fixtureOptionsProblems(manifest, { access: "all", accounts })
+  return problems.length === 0 ? { accounts, aliases, unavailable: false } : { aliases: [], unavailable: true }
+}
+
 /** Every T1 finding for one host, and the real run when it happened. */
 export async function inspectHost(directory: string, manifest: Manifest, host: string, options: HostInspectOptions = {}): Promise<HostInspection> {
-  const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
-  const fixture = options.fixture as SyntheticProviderFixture | undefined
+  const fixtureOption = readSyntheticFixtureOption(options)
+  const fixtureProblem =
+    fixtureOption.problem !== undefined
+      ? error("T1.synthetic-fixture", fixtureOption.problem, { path: "fixtures/conformance.json", fix: "Pass syntheticProviderFixture(...) as the own data fixture option." })
+      : syntheticFixtureProblem(manifest, fixtureOption.fixture)
+  const fixture = fixtureOption.problem !== undefined ? undefined : (fixtureOption.fixture as SyntheticProviderFixture | undefined)
   const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
-  const aliases = fixture !== undefined ? (spec?.accounts ?? []).map((account) => account.alias) : (options.accounts ?? [])
+  const recordedAliases = fixture !== undefined ? (spec?.accounts ?? []).map((account) => account.alias) : (options.accounts ?? [])
+  const barePolicy = fixture === undefined ? bareHostAliasPolicy(manifest, recordedAliases) : undefined
+  const aliases = fixture !== undefined ? recordedAliases : (barePolicy?.aliases ?? [])
   const profiles =
     fixture !== undefined
       ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
-      : Object.fromEntries(aliases.map((alias) => [alias, {}]))
-  const pluginOptions = { access: "all", ...(aliases.length === 0 ? {} : { accounts: profiles }) }
+      : barePolicy?.accounts
+  const bareProfilesUnavailable = fixture === undefined && recordedAliases.length > 0 && barePolicy?.unavailable === true
+  const pluginOptions = { ...(spec?.options ?? {}), access: "all", ...(profiles === undefined || aliases.length === 0 ? {} : { accounts: profiles }) }
   const inputs = fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (options.inputs ?? {})
   const dependency = providerDependency(manifest)
   const hasFixture = fixture !== undefined
@@ -122,6 +140,13 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
   const preFindings: Finding[] = []
   const supported = hostInRange(host)
   let missingFixtureRecorded = false
+  if (bareProfilesUnavailable) {
+    const accountsPath = "capabilities.options.properties.accounts"
+    const message = `${manifest.plugin.name} bare aliases ${recordedAliases.join(", ")} need schema-valid account profiles without a trusted syntheticProviderFixture; account and auth probes stay unproven`
+    recordUnproven(unproven, { id: "T1.accounts", path: accountsPath, probe: "profiles", cause: "unconfigured-options", reason: message })
+    preFindings.push(warning("T1.accounts", message, { path: accountsPath, fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }))
+    evidence?.record({ check: "T1.accounts", path: accountsPath, probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host })
+  }
   if (fixtureProblem !== undefined) {
     evidence?.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureProblem.message, host })
     return { findings: [fixtureProblem] }
@@ -134,16 +159,16 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     recordMissingFixtureEvidence(evidence, manifest, host, missing.message)
     missingFixtureRecorded = true
   }
-  if (fixture !== undefined && supported) {
-    evidence?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host })
-  }
-  if (manifest.accounts !== undefined && aliases.length === 0) {
+  if (manifest.accounts !== undefined && recordedAliases.length === 0) {
     const accountsError = error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
       path: "fixtures/conformance.json",
       fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test.",
     })
     evidence?.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsError.message, host })
     return { findings: [...preFindings, accountsError], unproven }
+  }
+  if (fixture !== undefined && supported) {
+    evidence?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host })
   }
   const runtime = hostRuntimeProblem()
   if (runtime !== undefined) {

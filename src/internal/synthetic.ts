@@ -11,9 +11,12 @@
  * that worker and in the explicit parent/worker controls; credentials are `synthetic-…` values mounted in the worker's
  * own environment and fake integration connections, never the parent process's environment or a real network client.
  */
+import { isPromise } from "node:util/types"
 import { isAlias } from "../accounts/alias.ts"
 import { accountName } from "../accounts/names.ts"
 import { canonicalJson } from "../manifest/canonical.ts"
+import type { JsonSchema, Manifest } from "../manifest.ts"
+import { validate } from "../register/validate.ts"
 import { secretKinds } from "./secrets.ts"
 
 export type SyntheticAskDecision = "approve" | "deny"
@@ -141,6 +144,14 @@ export interface SyntheticMcpCallRecord {
   ok: boolean
 }
 
+/** One OpenCode 2.6.7 MCP connection status, shaped as `ctx.mcp.list()` answers `entry.status`. */
+export type SyntheticMcpStatus =
+  | { readonly status: "connected" }
+  | { readonly status: "pending" }
+  | { readonly status: "disabled" }
+  | { readonly status: "failed"; readonly error: string }
+  | { readonly status: "needs_auth"; readonly error: string }
+
 export interface SyntheticProviderContext {
   /** Mutable in-memory provider state, cloned for this adapter invocation and returned to the isolated worker. */
   readonly state: Record<string, unknown>
@@ -155,6 +166,12 @@ export interface SyntheticProviderFixtureSpec {
   /** The plugin's manifest name (`capabilities.plugin.name`). */
   readonly plugin: string
   readonly accounts?: readonly SyntheticAccountSpec[] | undefined
+  /**
+   * Plugin-specific non-secret JSON options passed as `ctx.options` in T1 host runs. The fixture refuses authority
+   * fields (`access`, `accounts`, `allowUntestedHost`), execution fields and prototype keys; real credentials are
+   * refused like every other fixture value.
+   */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
   /** Initial in-memory provider state; must be JSON-serializable. */
   readonly state?: Readonly<Record<string, unknown>> | undefined
   /** Valid method inputs for the synthetic probes, keyed by method name. */
@@ -170,6 +187,11 @@ export interface SyntheticProviderFixtureSpec {
     | undefined
   /** Controlled mock MCP backend: vendor tools and their in-memory dispatch. */
   readonly mcp?: SyntheticMcpBackend | undefined
+  /**
+   * Controlled `ctx.mcp.list()` connection status per configured server name, using the OpenCode 2.6.7 status union.
+   * A configured server with no entry reports `{ status: "connected" }`.
+   */
+  readonly mcpStatus?: Readonly<Record<string, SyntheticMcpStatus>> | undefined
   /** The fake person's answer to an OpenCode permission ask, per probe. */
   readonly answerAsk?: SyntheticAskHandler | undefined
   /** Optional declared uncertain-path focus; every mutation's uncertain path is measured regardless. */
@@ -180,9 +202,11 @@ export interface SyntheticProviderFixture {
   readonly kind: "synthetic-provider-fixture"
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly state: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly uncertain?: { readonly method: string } | undefined
 }
 
@@ -190,8 +214,10 @@ export interface SyntheticProviderFixture {
 export interface SyntheticRuntimeView {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly state: Record<string, unknown>
   readonly effects: readonly SyntheticEffect[]
   readonly requests: readonly SyntheticRequestRecord[]
@@ -213,9 +239,11 @@ export interface SyntheticRuntimeView {
 export interface SyntheticSerializedFixture {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly state: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   readonly uncertain?: { readonly method: string } | undefined
   readonly mcpTools: readonly SyntheticMcpTool[]
   readonly hasFetch: boolean
@@ -267,16 +295,229 @@ function invalid(what: string): never {
   throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the syntheticProviderFixture(...) call.`)
 }
 
-/** Clone JSON data, refusing values the fixture cannot carry. */
-function cloneJson<T>(value: T, what: string): T {
-  try {
-    const text = JSON.stringify(value)
-    if (text === undefined) invalid(`${what} is not JSON`)
-    return JSON.parse(text) as T
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("SYNTHETIC_FIXTURE_INVALID:")) throw error
-    invalid(`${what} must be JSON-serializable`)
+const RESERVED_OPTION_KEYS = new Set(["access", "accounts", "allowUntestedHost", "execution"])
+const DANGEROUS_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"])
+const SIMPLE_PATH_KEY = /^[a-z][a-z0-9_-]{0,39}$/
+
+function childPath(parent: string, key: string): string {
+  return SIMPLE_PATH_KEY.test(key) && secretKinds(key).length === 0 ? `${parent}.${key}` : `${parent}[key]`
+}
+
+/** Validate ordinary JSON data by descriptors only: no serialization, getters, prototypes, symbols or exotic containers. */
+function validateJsonData(value: unknown, where: string, seen = new WeakSet<object>(), strictPrototypeKeys = false, allowUndefined = false): void {
+  if (value === undefined) {
+    if (allowUndefined) return
+    invalid(`${where} must contain only JSON values`)
   }
+  if (value === null || typeof value === "string" || typeof value === "boolean") return
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`)
+    return
+  }
+  if (typeof value !== "object") invalid(`${where} must contain only JSON values`)
+  if (seen.has(value)) invalid(`${where} must not contain a cycle`)
+  seen.add(value)
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) invalid(`${where} must be an ordinary JSON array`)
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
+    const length = lengthDescriptor !== undefined && "value" in lengthDescriptor ? lengthDescriptor.value : undefined
+    if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) invalid(`${where} has an invalid array length`)
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
+      if (key === "length") continue
+      if (key === "toJSON") invalid(`${where} must not define toJSON`)
+      if (!/^(0|[1-9][0-9]*)$/.test(key)) invalid(`${where} array must not have the extra field ${childPath(where, key)}`)
+      const index = Number(key)
+      if (index < 0 || index >= length) invalid(`${where} array has an index outside its length`)
+    }
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+      if (descriptor === undefined) invalid(`${where}[${index}] must not be a sparse array hole`)
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
+      if (descriptor.enumerable !== true) invalid(`${where}[${index}] must be an enumerable field`)
+      validateJsonData(descriptor.value, `${where}[${index}]`, seen, strictPrototypeKeys, allowUndefined)
+    }
+    seen.delete(value)
+    return
+  }
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object, not a class, date or other exotic object`)
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === "symbol") invalid(`${where} must not contain symbol fields`)
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    if (key === "toJSON" && strictPrototypeKeys) invalid(`${where} must not define toJSON`)
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
+    if (key === "toJSON" && typeof descriptor.value === "function") invalid(`${where}.toJSON must be a JSON value, not a callable serializer`)
+    if (strictPrototypeKeys && DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain a prototype key`)
+    if (descriptor.value === undefined && allowUndefined) continue
+    validateJsonData(descriptor.value, childPath(where, key), seen, strictPrototypeKeys, allowUndefined)
+  }
+  seen.delete(value)
+}
+
+/** Clone validated ordinary JSON data from descriptors, never from getters or custom serializers. */
+function cloneValidated<T>(value: unknown, allowUndefined = false): T {
+  if (value === null || typeof value !== "object") return value as T
+  if (Array.isArray(value)) {
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
+    const length = lengthDescriptor !== undefined && "value" in lengthDescriptor ? (lengthDescriptor.value as number) : 0
+    const array: unknown[] = new Array(length)
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+      const child = cloneValidated(descriptor?.value, allowUndefined)
+      array[index] = child === undefined && allowUndefined ? null : child
+    }
+    return array as T
+  }
+  const record: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    const child = cloneValidated(descriptor?.value, allowUndefined)
+    if (child === undefined && allowUndefined) continue
+    Object.defineProperty(record, key, { value: child, enumerable: true, configurable: true, writable: true })
+  }
+  return record as T
+}
+
+/** Clone ordinary JSON data, refusing values the fixture cannot carry before any serialization or getter runs. */
+function cloneJson<T>(value: T, what: string, strictPrototypeKeys = false, allowUndefined = false): T {
+  validateJsonData(value, what, new WeakSet<object>(), strictPrototypeKeys, allowUndefined)
+  const cloned = cloneValidated<T>(value, allowUndefined)
+  validateJsonData(cloned, what, new WeakSet<object>(), strictPrototypeKeys, allowUndefined)
+  return cloned
+}
+
+/** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
+export function cloneSyntheticJson<T>(value: T, what: string): T {
+  return cloneJson(value, what, false, true)
+}
+
+/** Read the fixture option once from an own data descriptor without invoking own or inherited accessors. */
+export function readSyntheticFixtureOption(options: unknown): { readonly fixture: SyntheticProviderFixture | undefined; readonly problem?: string } {
+  const objectLike = (typeof options === "object" && options !== null) || typeof options === "function"
+  if (!objectLike) return { fixture: undefined }
+  const target = options as object
+  let descriptor: PropertyDescriptor | undefined
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, "fixture")
+  } catch {
+    return { fixture: undefined, problem: "the fixture option must be an own data property and could not be read safely" }
+  }
+  if (descriptor === undefined) {
+    let inherited = false
+    try {
+      inherited = "fixture" in target
+    } catch {
+      inherited = true
+    }
+    if (inherited) return { fixture: undefined, problem: "the fixture option must be an own data property, not an inherited property or accessor" }
+    return { fixture: undefined }
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    return { fixture: undefined, problem: "the fixture option must be an own data property, not a getter or setter" }
+  }
+  const fixture = descriptor.value
+  return fixture === undefined ? { fixture: undefined } : { fixture: fixture as SyntheticProviderFixture }
+}
+
+/** True only for uncustomized native promises from this realm; subclass and property-customized promises are rejected without invocation. */
+export function isPlainNativePromise(value: unknown): value is Promise<unknown> {
+  if (!isPromise(value)) return false
+  try {
+    if (Object.getPrototypeOf(value) !== Promise.prototype) return false
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "string") return false
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (descriptor === undefined || !Object.prototype.hasOwnProperty.call(descriptor, "value")) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Descriptor-validate and clone host plugin options input before any spread, IPC or schema validation can access nested getters. */
+export function cloneSyntheticHostOptions(value: unknown, what = "host options"): Record<string, unknown> {
+  if (!plain(value)) invalid(`${what} must be an object of plugin JSON options`)
+  const cloned = cloneJson(value, what, false, true)
+  if (!plain(cloned)) invalid(`${what} must be an object of plugin JSON options`)
+  return cloned as Record<string, unknown>
+}
+
+/** Validate synthetic response headers without invoking accessors, returning their plain string map when present. */
+export function validateSyntheticResponseHeaders(headers: unknown, where = "provider response.headers"): Record<string, string> | undefined {
+  if (headers === undefined) return undefined
+  if (!plain(headers) || Array.isArray(headers)) invalid(`${where} must be an object of HTTP header names to string values`)
+  const prototype = Object.getPrototypeOf(headers)
+  if (prototype !== Object.prototype && prototype !== null) invalid(`${where} must be an ordinary JSON object of HTTP headers`)
+  const record: Record<string, string> = {}
+  for (const key of Reflect.ownKeys(headers)) {
+    if (typeof key !== "string") invalid(`${where} must not contain symbol fields`)
+    const descriptor = Object.getOwnPropertyDescriptor(headers, key)
+    if (descriptor === undefined) continue
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    if (descriptor.enumerable !== true) invalid(`${childPath(where, key)} must be an enumerable field`)
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) invalid(`${where} contains an invalid HTTP header name`)
+    if (typeof descriptor.value !== "string") invalid(`${childPath(where, key)} must be a string HTTP header value`)
+    if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(descriptor.value)) invalid(`${where} contains an invalid HTTP header value`)
+    record[key] = descriptor.value
+  }
+  return record
+}
+
+function checkReservedOptionKeys(value: unknown, where: string): void {
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) checkReservedOptionKeys(value[index], `${where}[${index}]`)
+    return
+  }
+  if (!plain(value)) return
+  for (const key of Object.keys(value)) {
+    if (RESERVED_OPTION_KEYS.has(key)) invalid(`${where}.${key} is reserved and cannot be supplied by a synthetic fixture`)
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    checkReservedOptionKeys(descriptor?.value, childPath(where, key))
+  }
+}
+
+function checkOptions(value: unknown): Record<string, unknown> {
+  if (!plain(value)) invalid("options must be an object of plugin-specific JSON options")
+  validateJsonData(value, "options", new WeakSet<object>(), true)
+  checkReservedOptionKeys(value, "options")
+  const options = cloneJson(value, "options", true)
+  checkNoRealCredentials(options, "options")
+  return deepFreeze(options)
+}
+
+function checkMcpStatus(value: unknown): Record<string, SyntheticMcpStatus> {
+  if (!plain(value)) invalid("mcpStatus must be a map of server name to MCP status")
+  validateJsonData(value, "mcpStatus", new WeakSet<object>(), true)
+  const statuses: Record<string, SyntheticMcpStatus> = {}
+  for (const [name, raw] of Object.entries(value)) {
+    if (name === "" || name.trim() === "" || secretKinds(name).length > 0) invalid("mcpStatus must use clean non-empty server names without credentials")
+    if (/[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names")
+    const where = childPath("mcpStatus", name)
+    if (!plain(raw)) invalid(`${where} must be an object with status`)
+    const keys = Object.keys(raw)
+    const status = raw["status"]
+    if (status === "connected" || status === "pending" || status === "disabled") {
+      if (keys.length !== 1) invalid(`${where} with status ${status} must not carry other fields`)
+      statuses[name] = { status }
+      continue
+    }
+    if (status === "failed" || status === "needs_auth") {
+      const error = raw["error"]
+      if (keys.length !== 2 || !keys.includes("error")) invalid(`${where} with status ${status} must carry only status and error`)
+      if (typeof error !== "string" || error.trim() === "" || error.length > 300 || /[\x00-\x1f\x7f]/.test(error)) {
+        invalid(`${where}.error must be one non-empty line of at most 300 characters`)
+      }
+      statuses[name] = { status, error }
+      continue
+    }
+    invalid(`${where}.status must be connected, pending, disabled, failed or needs_auth`)
+  }
+  checkNoRealCredentials(statuses, "mcpStatus")
+  return deepFreeze(statuses)
 }
 
 function checkSyntheticCredential(value: unknown, where: string): string | undefined {
@@ -289,32 +530,48 @@ function checkSyntheticCredential(value: unknown, where: string): string | undef
   return value
 }
 
-/** Reject real-looking credentials hidden under secret-like keys in a profile, input or provider state. */
+/** Reject real-looking credentials in string leaves, array elements and keys, using clean paths that never echo them. */
 function checkNoRealCredentials(value: unknown, where: string): void {
+  if (typeof value === "string") {
+    if (value !== "" && secretKinds(value).length > 0) invalid(`${where} must not contain a real credential; use non-secret data or a synthetic-… value`)
+    return
+  }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => checkNoRealCredentials(item, `${where}[${index}]`))
+    for (let index = 0; index < value.length; index += 1) checkNoRealCredentials(value[index], `${where}[${index}]`)
     return
   }
   if (!plain(value)) return
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string" && item !== "" && secretKinds(item).length > 0) {
-      invalid(`${where}.${key} looks like a real credential; use a synthetic-… value`)
-    }
-    if (/(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
+  for (const key of Object.keys(value)) {
+    if (key !== "" && secretKinds(key).length > 0) invalid(`${where} must not contain a credential-like key; use a neutral key name`)
+    const item = value[key]
+    const path = childPath(where, key)
+    if (key !== "" && secretKinds(key).length === 0 && /(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
       if (typeof item === "string" && item !== "" && !item.startsWith("synthetic-")) {
-        invalid(`${where}.${key} must be a synthetic-… value, never a real credential`)
+        invalid(`${path} must be a synthetic-… value, never a real credential`)
+      }
+      if (Array.isArray(item)) {
+        for (const [index, entry] of item.entries()) {
+          if (typeof entry === "string" && entry !== "" && !entry.startsWith("synthetic-")) {
+            invalid(`${path}[${index}] must be a synthetic-… value, never a real credential`)
+          }
+        }
       }
     }
     if (key === "credential" && plain(item)) {
       for (const field of ["value", "key", "access", "secret", "token"]) {
         const held = item[field]
         if (typeof held === "string" && held !== "" && !held.startsWith("synthetic-")) {
-          invalid(`${where}.${key}.${field} must be a synthetic-… value, never a real credential`)
+          invalid(`${childPath(path, field)} must be a synthetic-… value, never a real credential`)
         }
       }
     }
-    if (typeof item === "object" && item !== null) checkNoRealCredentials(item, `${where}.${key}`)
+    checkNoRealCredentials(item, path)
   }
+}
+
+/** Reject real-looking credentials in provider state without echoing the unsafe leaves. */
+export function checkSyntheticStateCredentials(value: unknown, what = "provider state"): void {
+  checkNoRealCredentials(value, what)
 }
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
@@ -334,30 +591,43 @@ function valueNamesTarget(value: unknown, target: string): boolean {
 
 function expectedTransitionOf(value: unknown, where: string, target: string): SyntheticStateTransition {
   if (!plain(value)) invalid(`${where}.state must be an object with path, optional identity, before and after`)
-  if (!Array.isArray(value.path)) invalid(`${where}.state.path must be an array of state keys`)
+  const rawPath = ownField(value, "path", `${where}.state`)
+  if (!Array.isArray(rawPath)) invalid(`${where}.state.path must be an array of state keys`)
   const path: string[] = []
-  for (const [index, segment] of value.path.entries()) {
+  for (let index = 0; index < rawPath.length; index += 1) {
+    const segment = ownArrayItem(rawPath, index, `${where}.state.path`)
     if (typeof segment !== "string" || segment.trim() === "") invalid(`${where}.state.path[${index}] must be a non-empty key`)
     path.push(segment)
   }
   let identity: Record<string, unknown> | undefined
-  if (value.identity !== undefined) {
-    if (!plain(value.identity) || Object.keys(value.identity).length === 0) {
+  const rawIdentity = ownField(value, "identity", `${where}.state`)
+  if (rawIdentity !== undefined) {
+    if (!plain(rawIdentity) || Object.keys(rawIdentity).length === 0) {
       invalid(`${where}.state.identity must be a non-empty identity object`)
     }
-    for (const [key, item] of Object.entries(value.identity)) {
+    for (const [key, item] of ownRecordEntries(rawIdentity, `${where}.state.identity`)) {
       if (key.trim() === "" || item === undefined) invalid(`${where}.state.identity.${key || "(empty)"} must be a JSON identity field`)
     }
-    identity = cloneJson(value.identity, `${where}.state.identity`) as Record<string, unknown>
+    identity = cloneJson(rawIdentity, `${where}.state.identity`) as Record<string, unknown>
     checkNoRealCredentials(identity, `${where}.state.identity`)
   }
-  const hasBefore = Object.prototype.hasOwnProperty.call(value, "before")
-  const hasAfter = Object.prototype.hasOwnProperty.call(value, "after")
-  if (hasBefore && value.before === undefined) invalid(`${where}.state.before must be a JSON value; omit it when the entity is absent`)
-  if (hasAfter && value.after === undefined) invalid(`${where}.state.after must be a JSON value; omit it when the entity is absent`)
+  const beforeDescriptor = Object.getOwnPropertyDescriptor(value, "before")
+  const afterDescriptor = Object.getOwnPropertyDescriptor(value, "after")
+  if (beforeDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(beforeDescriptor, "value")) {
+    invalid(`${where}.state.before must be a data property, not a getter or setter`)
+  }
+  if (afterDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(afterDescriptor, "value")) {
+    invalid(`${where}.state.after must be a data property, not a getter or setter`)
+  }
+  const hasBefore = beforeDescriptor !== undefined
+  const hasAfter = afterDescriptor !== undefined
+  const beforeRaw = beforeDescriptor?.value
+  const afterRaw = afterDescriptor?.value
+  if (hasBefore && beforeRaw === undefined) invalid(`${where}.state.before must be a JSON value; omit it when the entity is absent`)
+  if (hasAfter && afterRaw === undefined) invalid(`${where}.state.after must be a JSON value; omit it when the entity is absent`)
   if (!hasBefore && !hasAfter) invalid(`${where}.state must declare at least one of before or after`)
-  const before = hasBefore ? cloneJson(value.before, `${where}.state.before`) : undefined
-  const after = hasAfter ? cloneJson(value.after, `${where}.state.after`) : undefined
+  const before = hasBefore ? cloneJson(beforeRaw, `${where}.state.before`) : undefined
+  const after = hasAfter ? cloneJson(afterRaw, `${where}.state.after`) : undefined
   if (hasBefore) checkNoRealCredentials(before, `${where}.state.before`)
   if (hasAfter) checkNoRealCredentials(after, `${where}.state.after`)
   if (hasBefore && hasAfter && canonicalJson(before) === canonicalJson(after)) {
@@ -379,116 +649,185 @@ function expectedTransitionOf(value: unknown, where: string, target: string): Sy
 
 function expectedEffectOf(value: unknown, where: string, accounts: readonly SyntheticAccountSpec[]): SyntheticExpectedEffect {
   if (!plain(value)) invalid(`${where} must be an object with operation, account, target and state`)
-  if (typeof value.operation !== "string" || value.operation.trim() === "") invalid(`${where}.operation must be a non-empty operation`)
-  if (typeof value.target !== "string" || value.target.trim() === "") invalid(`${where}.target must be a non-empty target`)
-  if (typeof value.account !== "string" || value.account.trim() === "") invalid(`${where}.account must be a non-empty account alias`)
-  if (!isAlias(value.account)) invalid(`${where}.account must be a valid lowercase alias`)
-  if (accounts.length > 0 && !accounts.some((account) => account.alias === value.account)) {
-    invalid(`${where}.account ${JSON.stringify(value.account)} is not one of the fixture accounts ${accounts.map((account) => account.alias).join(", ")}`)
+  const operation = ownField(value, "operation", where)
+  const target = ownField(value, "target", where)
+  const account = ownField(value, "account", where)
+  if (typeof operation !== "string" || operation.trim() === "") invalid(`${where}.operation must be a non-empty operation`)
+  if (typeof target !== "string" || target.trim() === "") invalid(`${where}.target must be a non-empty target`)
+  if (typeof account !== "string" || account.trim() === "") invalid(`${where}.account must be a non-empty account alias`)
+  if (!isAlias(account)) invalid(`${where}.account must be a valid lowercase alias`)
+  if (accounts.length > 0 && !accounts.some((entry) => entry.alias === account)) {
+    invalid(`${where}.account ${JSON.stringify(account)} is not one of the fixture accounts ${accounts.map((entry) => entry.alias).join(", ")}`)
   }
-  if (secretKinds(value.operation).length > 0 || secretKinds(value.target).length > 0) invalid(`${where} looks like a real credential`)
-  if (value.state === undefined) invalid(`${where}.state must declare the independent expected before/after state transition`)
-  const state = expectedTransitionOf(value.state, where, value.target)
-  return { operation: value.operation, account: value.account, target: value.target, state }
+  if (secretKinds(operation).length > 0 || secretKinds(target).length > 0) invalid(`${where} looks like a real credential`)
+  const stateValue = ownField(value, "state", where)
+  if (stateValue === undefined) invalid(`${where}.state must declare the independent expected before/after state transition`)
+  const state = expectedTransitionOf(stateValue, where, target)
+  return { operation, account, target, state }
+}
+
+/** Read one own data property of the fixture spec without invoking inherited or accessor code. */
+function ownSpecValue(spec: Record<string, unknown>, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(spec, key)
+  if (descriptor === undefined) return undefined
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${key} must be a data property, not a getter or setter`)
+  return descriptor.value
+}
+
+function ownField(value: Record<string, unknown>, key: string, where: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  if (descriptor === undefined) return undefined
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}.${key} must be a data property, not a getter or setter`)
+  return descriptor.value
+}
+
+function ownArrayItem(value: readonly unknown[], index: number, where: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+  if (descriptor === undefined) return undefined
+  if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${where}[${index}] must be a data property, not a getter or setter`)
+  return descriptor.value
+}
+
+function ownRecordEntries(value: Record<string, unknown>, where: string): Array<readonly [string, unknown]> {
+  const entries: Array<readonly [string, unknown]> = []
+  for (const key of Object.keys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) invalid(`${childPath(where, key)} must be a data property, not a getter or setter`)
+    entries.push([key, descriptor.value])
+  }
+  return entries
 }
 
 /** Create a trusted, typed synthetic provider fixture. The only way to make one conformance accepts. */
 export function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): SyntheticProviderFixture {
   if (!plain(spec)) invalid("the fixture spec must be an object")
-  if (typeof spec.plugin !== "string" || spec.plugin.trim() === "") invalid("plugin must name the plugin's manifest name")
-  const accountsInput = spec.accounts ?? []
+  const specRecord = spec as unknown as Record<string, unknown>
+  const pluginName = ownSpecValue(specRecord, "plugin")
+  if (typeof pluginName !== "string" || pluginName.trim() === "") invalid("plugin must name the plugin's manifest name")
+  const accountsRaw = ownSpecValue(specRecord, "accounts")
+  const accountsInput = accountsRaw ?? []
   if (!Array.isArray(accountsInput)) invalid("accounts must be an array")
   const aliases = new Set<string>()
   const accounts: SyntheticAccountSpec[] = []
-  for (const [index, account] of accountsInput.entries()) {
-    if (!plain(account)) invalid(`accounts[${index}] must be an object`)
-    if (typeof account.alias !== "string" || !isAlias(account.alias)) invalid(`accounts[${index}].alias must be a valid lowercase alias`)
-    if (aliases.has(account.alias)) invalid(`accounts repeats alias ${account.alias}`)
-    aliases.add(account.alias)
-    if (account.profile !== undefined && !plain(account.profile)) invalid(`accounts[${index}].profile must be an object`)
-    const profile = account.profile === undefined ? undefined : cloneJson(account.profile, `accounts[${index}].profile`)
-    if (profile !== undefined) checkNoRealCredentials(profile, `accounts[${index}].profile`)
-    const credential = checkSyntheticCredential(account.credential, `accounts[${index}].credential`)
+  for (let index = 0; index < accountsInput.length; index += 1) {
+    const account = ownArrayItem(accountsInput, index, "accounts")
+    const where = `accounts[${index}]`
+    if (!plain(account)) invalid(`${where} must be an object`)
+    const alias = ownField(account, "alias", where)
+    if (typeof alias !== "string" || !isAlias(alias)) invalid(`${where}.alias must be a valid lowercase alias`)
+    if (aliases.has(alias)) invalid(`accounts repeats alias ${alias}`)
+    aliases.add(alias)
+    const profileRaw = ownField(account, "profile", where)
+    if (profileRaw !== undefined && !plain(profileRaw)) invalid(`${where}.profile must be an object`)
+    const profile = profileRaw === undefined ? undefined : cloneJson(profileRaw, `${where}.profile`)
+    if (profile !== undefined) checkNoRealCredentials(profile, `${where}.profile`)
+    const credential = checkSyntheticCredential(ownField(account, "credential", where), `${where}.credential`)
     accounts.push({
-      alias: account.alias,
+      alias,
       ...(profile === undefined ? {} : { profile }),
       ...(credential === undefined ? {} : { credential }),
     })
   }
-  const rawState = spec.state ?? {}
+  const rawOptions = ownSpecValue(specRecord, "options")
+  const rawMcpStatus = ownSpecValue(specRecord, "mcpStatus")
+  const options = rawOptions === undefined ? deepFreeze({}) : checkOptions(rawOptions)
+  const mcpStatus = rawMcpStatus === undefined ? deepFreeze({}) : checkMcpStatus(rawMcpStatus)
+  const rawStateInput = ownSpecValue(specRecord, "state")
+  const rawState = rawStateInput ?? {}
   if (!plain(rawState)) invalid("state must be an object")
   const state = cloneJson(rawState, "state")
   checkNoRealCredentials(state, "state")
-  const rawInputs = spec.inputs ?? {}
+  const rawInputsInput = ownSpecValue(specRecord, "inputs")
+  const rawInputs = rawInputsInput ?? {}
   if (!plain(rawInputs)) invalid("inputs must be a map of method name to input object")
   const inputs: Record<string, Record<string, unknown>> = {}
-  for (const [method, input] of Object.entries(rawInputs)) {
+  for (const [method, input] of ownRecordEntries(rawInputs, "inputs")) {
     if (!plain(input)) invalid(`inputs.${method} must be an object`)
     const cloned = cloneJson(input, `inputs.${method}`) as Record<string, unknown>
     checkNoRealCredentials(cloned, `inputs.${method}`)
     inputs[method] = cloned
   }
   let expectedEffects: Record<string, SyntheticExpectedEffect> = {}
-  if (spec.expectedEffects !== undefined) {
-    if (!plain(spec.expectedEffects)) invalid("expectedEffects must be a map of method name to expected operation/account/target")
-    for (const [method, expected] of Object.entries(spec.expectedEffects)) {
+  const rawExpectedInput = ownSpecValue(specRecord, "expectedEffects")
+  if (rawExpectedInput !== undefined) {
+    if (!plain(rawExpectedInput)) invalid("expectedEffects must be a map of method name to expected operation/account/target")
+    for (const [method, expected] of ownRecordEntries(rawExpectedInput, "expectedEffects")) {
       if (method.trim() === "") invalid("expectedEffects keys must be method names")
       expectedEffects[method] = expectedEffectOf(expected, `expectedEffects.${method}`, accounts)
     }
   }
   expectedEffects = cloneJson(expectedEffects, "expectedEffects") as Record<string, SyntheticExpectedEffect>
-  if (spec.fetch !== undefined && typeof spec.fetch !== "function") invalid("fetch must be a function")
+  const fetchRaw = ownSpecValue(specRecord, "fetch")
+  if (fetchRaw !== undefined && typeof fetchRaw !== "function") invalid("fetch must be a function")
   let mcp: SyntheticMcpBackend | undefined
-  if (spec.mcp !== undefined) {
-    if (!plain(spec.mcp)) invalid("mcp must be an object")
-    if (!Array.isArray(spec.mcp.tools)) invalid("mcp.tools must be an array")
+  const rawMcp = ownSpecValue(specRecord, "mcp")
+  if (rawMcp !== undefined) {
+    if (!plain(rawMcp)) invalid("mcp must be an object")
+    const rawTools = ownField(rawMcp, "tools", "mcp")
+    if (!Array.isArray(rawTools)) invalid("mcp.tools must be an array")
     const names = new Set<string>()
     const tools: SyntheticMcpTool[] = []
-    for (const [index, tool] of spec.mcp.tools.entries()) {
-      if (!plain(tool)) invalid(`mcp.tools[${index}] must be an object`)
-      if (typeof tool.name !== "string" || tool.name.trim() === "") invalid(`mcp.tools[${index}].name must be a non-empty string`)
-      if (names.has(tool.name)) invalid(`mcp.tools repeats ${tool.name}`)
-      names.add(tool.name)
-      if (tool.mutating !== undefined && typeof tool.mutating !== "boolean") invalid(`mcp.tools[${index}].mutating must be a boolean`)
-      if (tool.arguments !== undefined && !plain(tool.arguments)) invalid(`mcp.tools[${index}].arguments must be an object`)
-      const args = tool.arguments === undefined ? undefined : cloneJson(tool.arguments, `mcp.tools[${index}].arguments`)
-      if (args !== undefined) checkNoRealCredentials(args, `mcp.tools[${index}].arguments`)
+    for (let index = 0; index < rawTools.length; index += 1) {
+      const tool = ownArrayItem(rawTools, index, "mcp.tools")
+      const where = `mcp.tools[${index}]`
+      if (!plain(tool)) invalid(`${where} must be an object`)
+      const toolName = ownField(tool, "name", where)
+      if (typeof toolName !== "string" || toolName.trim() === "") invalid(`${where}.name must be a non-empty string`)
+      if (secretKinds(toolName).length > 0) invalid("mcp.tools names must not contain a real credential; use a neutral tool name")
+      if (names.has(toolName)) invalid(`mcp.tools repeats a tool name at index ${index}`)
+      names.add(toolName)
+      const mutating = ownField(tool, "mutating", where)
+      if (mutating !== undefined && typeof mutating !== "boolean") invalid(`${where}.mutating must be a boolean`)
+      const argumentsRaw = ownField(tool, "arguments", where)
+      if (argumentsRaw !== undefined && !plain(argumentsRaw)) invalid(`${where}.arguments must be an object`)
+      const args = argumentsRaw === undefined ? undefined : cloneJson(argumentsRaw, `${where}.arguments`)
+      if (args !== undefined) checkNoRealCredentials(args, `${where}.arguments`)
       tools.push({
-        name: tool.name,
-        ...(tool.mutating === undefined ? {} : { mutating: tool.mutating }),
+        name: toolName,
+        ...(mutating === undefined ? {} : { mutating }),
         ...(args === undefined ? {} : { arguments: args }),
       })
     }
-    if (spec.mcp.call !== undefined && typeof spec.mcp.call !== "function") invalid("mcp.call must be a function")
-    const call = spec.mcp.call as SyntheticMcpBackend["call"]
+    const callRaw = ownField(rawMcp, "call", "mcp")
+    if (callRaw !== undefined && typeof callRaw !== "function") invalid("mcp.call must be a function")
+    const call = callRaw as SyntheticMcpBackend["call"]
     mcp = { tools, ...(call === undefined ? {} : { call }) }
   }
-  if (spec.answerAsk !== undefined && typeof spec.answerAsk !== "function") invalid("answerAsk must be a function")
+  const answerAskRaw = ownSpecValue(specRecord, "answerAsk")
+  if (answerAskRaw !== undefined && typeof answerAskRaw !== "function") invalid("answerAsk must be a function")
   let uncertain: { readonly method: string } | undefined
-  if (spec.uncertain !== undefined) {
-    if (!plain(spec.uncertain) || typeof spec.uncertain.method !== "string" || spec.uncertain.method.trim() === "") {
+  const rawUncertain = ownSpecValue(specRecord, "uncertain")
+  if (rawUncertain !== undefined) {
+    if (!plain(rawUncertain)) invalid("uncertain.method must name a mutation method")
+    const method = ownField(rawUncertain, "method", "uncertain")
+    if (typeof method !== "string" || method.trim() === "") {
       invalid("uncertain.method must name a mutation method")
     }
-    uncertain = Object.freeze({ method: spec.uncertain.method })
+    uncertain = Object.freeze({ method })
   }
   const canonical: SyntheticProviderFixtureSpec = {
-    plugin: spec.plugin,
+    plugin: pluginName,
     accounts,
+    options,
     state,
     inputs,
     expectedEffects,
-    ...(spec.fetch === undefined ? {} : { fetch: spec.fetch }),
+    mcpStatus,
+    ...(fetchRaw === undefined ? {} : { fetch: fetchRaw as SyntheticProviderFixtureSpec["fetch"] }),
     ...(mcp === undefined ? {} : { mcp }),
-    ...(spec.answerAsk === undefined ? {} : { answerAsk: spec.answerAsk }),
+    ...(answerAskRaw === undefined ? {} : { answerAsk: answerAskRaw as SyntheticProviderFixtureSpec["answerAsk"] }),
     ...(uncertain === undefined ? {} : { uncertain }),
   }
   const fixture: SyntheticProviderFixture = Object.freeze({
     kind: "synthetic-provider-fixture",
-    plugin: spec.plugin,
+    plugin: pluginName,
     accounts: deepFreeze(accounts),
+    options,
     state: deepFreeze(cloneJson(state, "state")),
     inputs: deepFreeze(cloneJson(inputs, "inputs")),
     expectedEffects: deepFreeze(cloneJson(expectedEffects, "expectedEffects")),
+    mcpStatus,
     ...(uncertain === undefined ? {} : { uncertain }),
   })
   trusted.set(fixture, canonical)
@@ -512,9 +851,11 @@ export function serializeSyntheticFixture(fixture: SyntheticProviderFixture): { 
   const serialized: SyntheticSerializedFixture = {
     plugin: spec.plugin,
     accounts: cloneJson(spec.accounts ?? [], "accounts"),
+    options: cloneJson(spec.options ?? {}, "options"),
     state: cloneJson(spec.state ?? {}, "state"),
     inputs: cloneJson(spec.inputs ?? {}, "inputs"),
     expectedEffects: cloneJson(spec.expectedEffects ?? {}, "expectedEffects"),
+    mcpStatus: cloneJson(spec.mcpStatus ?? {}, "mcpStatus"),
     ...(spec.uncertain === undefined ? {} : { uncertain: spec.uncertain }),
     mcpTools: cloneJson(spec.mcp?.tools ?? [], "mcp.tools"),
     hasFetch: spec.fetch !== undefined,
@@ -528,6 +869,12 @@ export function serializeSyntheticFixture(fixture: SyntheticProviderFixture): { 
     ...(spec.mcp?.call === undefined ? {} : { mcpCall: spec.mcp.call }),
   }
   return { serialized, adapters }
+}
+
+/** Validate effective fixture options against the plugin manifest's closed options schema. */
+export function fixtureOptionsProblems(manifest: Manifest, options: Readonly<Record<string, unknown>>): string[] {
+  const result = validate(manifest.options as JsonSchema, options)
+  return result.ok ? [] : [...result.problems]
 }
 
 /** An error representing a provider failure whose effect may already have happened. */
@@ -552,10 +899,18 @@ export function normalizeSyntheticEffect(
 ): SyntheticEffect {
   const where = context.where ?? "recordEffect"
   if (!plain(input)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where} needs { operation, target, account? }. Next step: call context.recordEffect with an exact operation, account and target.`)
-  const operation = input["operation"]
-  const target = input["target"]
-  const rawAccount = input["account"]
-  const detail = input["detail"]
+  const read = (key: string): unknown => {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key)
+    if (descriptor === undefined) return undefined
+    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.${key} must be a data property, not a getter or setter`)
+    }
+    return descriptor.value
+  }
+  const operation = read("operation")
+  const target = read("target")
+  const rawAccount = read("account")
+  const detail = read("detail")
   if (typeof operation !== "string" || operation.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.operation must be a non-empty string`)
   if (typeof target !== "string" || target.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.target must be a non-empty string`)
   if (detail !== undefined && !plain(detail)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.detail must be an object`)
@@ -573,13 +928,14 @@ export function normalizeSyntheticEffect(
   }
   if (aliases.length > 0 && !aliases.includes(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} is not one of ${aliases.join(", ")}`)
   if (!isAlias(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be a valid lowercase alias`)
-  if (detail !== undefined) checkNoRealCredentials(detail, `${where}.detail`)
+  const clonedDetail = detail === undefined ? {} : (cloneJson(detail, `${where}.detail`) as Record<string, unknown>)
+  if (detail !== undefined) checkNoRealCredentials(clonedDetail, `${where}.detail`)
   return {
     operation,
     account,
     target,
     ...(context.method === undefined ? {} : { method: context.method }),
-    detail: detail === undefined ? {} : (cloneJson(detail, `${where}.detail`) as Record<string, unknown>),
+    detail: clonedDetail,
   }
 }
 
@@ -593,8 +949,10 @@ export interface SyntheticRuntimeInit {
 export class SyntheticRuntime implements SyntheticRuntimeView {
   readonly plugin: string
   readonly accounts: readonly SyntheticAccountSpec[]
+  readonly options: Readonly<Record<string, unknown>>
   readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>
+  readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>
   state: Record<string, unknown>
   readonly effects: SyntheticEffect[] = []
   readonly requests: SyntheticRequestRecord[] = []
@@ -615,8 +973,10 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     this.pluginName = init.pluginName
     this.bridge = init.bridge
     this.accounts = init.spec.accounts ?? []
+    this.options = deepFreeze(cloneJson(init.spec.options ?? {}, "options") as Record<string, unknown>)
     this.inputs = init.spec.inputs ?? {}
     this.expectedEffects = init.spec.expectedEffects ?? {}
+    this.mcpStatus = deepFreeze(cloneJson(init.spec.mcpStatus ?? {}, "mcpStatus") as Record<string, SyntheticMcpStatus>)
     this.state = cloneJson(init.spec.state ?? {}, "state") as Record<string, unknown>
     this.credentials = Object.fromEntries(this.accounts.flatMap((account) => (account.credential === undefined ? [] : [[account.alias, account.credential]])))
   }
@@ -678,21 +1038,55 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
   }
 
   private absorb(outcome: SyntheticAdapterOutcome): void {
-    if (!plain(outcome) || !plain(outcome.state)) {
+    if (!plain(outcome)) {
       this.providerErrors.push("adapter outcome has no provider state")
       throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.")
     }
-    checkNoRealCredentials(outcome.state, "provider state")
-    this.state = cloneJson(outcome.state, "provider state") as Record<string, unknown>
+    let state: Record<string, unknown> | undefined
+    let stateError: unknown
+    try {
+      const stateDescriptor = Object.getOwnPropertyDescriptor(outcome, "state")
+      if (stateDescriptor === undefined || !Object.prototype.hasOwnProperty.call(stateDescriptor, "value")) {
+        throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.")
+      }
+      const rawState = stateDescriptor.value
+      if (!plain(rawState)) throw new Error("UNAVAILABLE: the synthetic provider adapter returned an invalid state object. Next step: return the mutated plain state object with every adapter outcome.")
+      const candidate = cloneJson(rawState, "provider state") as Record<string, unknown>
+      checkNoRealCredentials(candidate, "provider state")
+      state = candidate
+    } catch (error) {
+      stateError = error
+      this.providerErrors.push("adapter outcome has no usable provider state")
+    }
+    if (state !== undefined) this.state = state
     const active = this.active()
-    for (const effect of outcome.effects ?? []) {
+    const effectsDescriptor = Object.getOwnPropertyDescriptor(outcome, "effects")
+    let effectItems: readonly unknown[] = []
+    if (effectsDescriptor !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, "value")) {
+        if (stateError === undefined) stateError = new Error("SYNTHETIC_FIXTURE_INVALID: provider effects must be a data property, not a getter or setter")
+      } else if (effectsDescriptor.value !== undefined) {
+        if (!Array.isArray(effectsDescriptor.value)) {
+          if (stateError === undefined) stateError = new Error("SYNTHETIC_FIXTURE_INVALID: provider effects must be an array")
+        } else effectItems = effectsDescriptor.value
+      }
+    }
+    for (const rawEffect of effectItems) {
+      if (!plain(rawEffect)) continue
+      const effect = rawEffect
+      const operation = ownField(effect, "operation", "provider effect")
+      const target = ownField(effect, "target", "provider effect")
+      const account = ownField(effect, "account", "provider effect")
+      const detail = ownField(effect, "detail", "provider effect")
+      const method = ownField(effect, "method", "provider effect")
       const normalized = normalizeSyntheticEffect(
-        { operation: effect.operation, target: effect.target, ...(effect.account === undefined ? {} : { account: effect.account }), detail: effect.detail },
+        { operation, target, ...(account === undefined ? {} : { account }), ...(detail === undefined ? {} : { detail }) },
         { method: active.method, account: active.account, accounts: this.accounts, where: "provider effect" },
       )
-      this.effects.push({ ...normalized, ...(active.method === undefined && effect.method === undefined ? {} : { method: active.method ?? effect.method }) })
+      this.effects.push({ ...normalized, ...(active.method === undefined && method === undefined ? {} : { method: active.method ?? (method as string | undefined) }) })
     }
     if (outcome.uncertainFired === true) this.uncertainArmed = undefined
+    if (stateError !== undefined) throw stateError
     if (outcome.error !== undefined) {
       const error = new Error(outcome.error.message)
       error.name = outcome.error.name
@@ -728,9 +1122,14 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     return { type: "oauth", access: account.credential, metadata: { account: alias } }
   }
 
-  /** What the fake `ctx.mcp.list()` answers: the mock servers the plugin registered through `ctx.mcp.transform`. */
-  mcpList(): { readonly data: readonly { readonly name: string; readonly integrationID: string; readonly config: unknown }[] } {
-    return { data: [...this.mcpServers.entries()].map(([name, config]) => ({ name, integrationID: name, config })) }
+  /** What the fake `ctx.mcp.list()` answers: the servers the plugin registered through `ctx.mcp.transform`, with controlled status. */
+  mcpList(): { readonly data: readonly { readonly name: string; readonly status: SyntheticMcpStatus; readonly integrationID: string }[] } {
+    return {
+      data: [...this.mcpServers.keys()].map((name) => {
+        const status = Object.hasOwn(this.mcpStatus, name) ? this.mcpStatus[name] : ({ status: "connected" } as const)
+        return { name, status: cloneJson(status, "mcpStatus") as SyntheticMcpStatus, integrationID: name }
+      }),
+    }
   }
 
   /** @internal Record one `ctx.mcp.transform` server config. */
@@ -764,10 +1163,15 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       return { ok: true }
     }
     try {
-      const outcome = await this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") as Record<string, unknown> }, this.callContext())
+      const returned = this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") as Record<string, unknown> }, this.callContext())
+      let outcome: SyntheticAdapterOutcome
+      if (isPlainNativePromise(returned)) outcome = (await returned) as SyntheticAdapterOutcome
+      else if (isPromise(returned)) throw new Error("SYNTHETIC_FIXTURE_INVALID: adapter bridge returned a customized Promise; use a plain native Promise")
+      else outcome = returned as SyntheticAdapterOutcome
       this.absorb(outcome)
+      const output = outcome.output === undefined ? undefined : cloneJson(outcome.output, "provider output")
       record.ok = true
-      return outcome.output === undefined ? { ok: true } : outcome.output
+      return output === undefined ? { ok: true } : output
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error)
       this.providerErrors.push(`mcp ${call.tool}: ${text.slice(0, 200)}`)
@@ -844,7 +1248,10 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     }
     let outcome: SyntheticAdapterOutcome
     try {
-      outcome = await this.bridge.fetch(request, this.callContext(account))
+      const returned = this.bridge.fetch(request, this.callContext(account))
+      if (isPlainNativePromise(returned)) outcome = (await returned) as SyntheticAdapterOutcome
+      else if (isPromise(returned)) throw new Error("SYNTHETIC_FIXTURE_INVALID: adapter bridge returned a customized Promise; use a plain native Promise")
+      else outcome = returned as SyntheticAdapterOutcome
     } catch (error) {
       return fail(error)
     }
@@ -859,29 +1266,85 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       this.providerErrors.push(`invalid synthetic fetch response for ${url}`)
       return fail(invalidResponse)
     }
-    const status = typeof raw.status === "number" ? raw.status : 200
-    if (!Number.isInteger(status) || status < 200 || status > 599) {
-      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${String(status)} for ${url}. Next step: return an HTTP 200-599 status.`)
-      this.providerErrors.push(`invalid synthetic fetch status ${String(status)}`)
+    const statusDescriptor = Object.getOwnPropertyDescriptor(raw, "status")
+    const statusAccessor = statusDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(statusDescriptor, "value")
+    const status = statusDescriptor === undefined ? 200 : statusAccessor ? undefined : statusDescriptor.value
+    const statusExplicitUndefined = statusDescriptor !== undefined && !statusAccessor && statusDescriptor.value === undefined
+    if (statusDescriptor !== undefined && (statusAccessor || statusExplicitUndefined || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599)) {
+      const shown = statusAccessor
+        ? "an accessor"
+        : statusExplicitUndefined
+          ? "undefined"
+          : status === null
+            ? "null"
+            : Array.isArray(status)
+              ? "an array"
+              : typeof status === "string"
+                ? "a string"
+                : typeof status === "number"
+                  ? "a number"
+                  : typeof status
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status metadata (${shown}) for ${url}. Next step: return an HTTP 200-599 status.`)
+      this.providerErrors.push(`invalid synthetic fetch status metadata (${shown})`)
       return fail(invalidStatus)
     }
+    const headersDescriptor = Object.getOwnPropertyDescriptor(raw, "headers")
+    const headersAccessor = headersDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(headersDescriptor, "value")
+    if (headersAccessor) {
+      const invalidHeaders = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a headers accessor for ${url}. Next step: return a plain object of header names to string values.`)
+      this.providerErrors.push(`invalid synthetic fetch headers for ${url}`)
+      return fail(invalidHeaders)
+    }
+    let validatedHeaders: Record<string, string> | undefined
+    try {
+      validatedHeaders = validateSyntheticResponseHeaders(headersDescriptor?.value, "provider response.headers")
+    } catch (error) {
+      return fail(error)
+    }
     const responseHeaders: Record<string, string> = {}
-    if (plain(raw.headers)) {
-      for (const [key, value] of Object.entries(raw.headers)) {
+    if (validatedHeaders !== undefined) {
+      for (const [key, value] of Object.entries(validatedHeaders)) {
         if (key.toLowerCase() === "content-length") continue
-        if (typeof value === "string") responseHeaders[key] = value
+        responseHeaders[key] = value
       }
     }
+    const bodyDescriptor = Object.getOwnPropertyDescriptor(raw, "body")
+    const bodyAccessor = bodyDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(bodyDescriptor, "value")
+    if (bodyAccessor) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body accessor for ${url}. Next step: return a plain JSON body value or omit body.`)
+      this.providerErrors.push(`invalid synthetic fetch body for ${url}`)
+      return fail(invalidBody)
+    }
+    const bodyValue = bodyDescriptor !== undefined && !bodyAccessor ? bodyDescriptor.value : undefined
+    if ((status === 204 || status === 205 || status === 304) && bodyValue !== undefined && bodyValue !== null) {
+      const invalidBody = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned a body for status ${status} at ${url}. Next step: omit body for 204, 205 and 304 responses.`)
+      this.providerErrors.push(`invalid synthetic fetch response body for ${url}`)
+      return fail(invalidBody)
+    }
     let responseBody: string | null = null
-    if (raw.body !== undefined && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
-      if (typeof raw.body === "string") responseBody = raw.body
+    if (bodyValue !== undefined && bodyValue !== null && status !== 204 && status !== 205 && status !== 304) {
+      if (typeof bodyValue === "string") responseBody = bodyValue
       else {
-        responseBody = JSON.stringify(raw.body)
+        let body: unknown
+        try {
+          body = cloneJson(bodyValue, "provider response body")
+        } catch (error) {
+          return fail(error)
+        }
+        responseBody = JSON.stringify(body)
         if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json"
       }
     }
+    let response: Response
+    try {
+      response = new Response(responseBody, { status, headers: responseHeaders })
+    } catch {
+      const invalidResponse = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler returned an invalid response for ${url}. Next step: return a valid status, headers and body.`)
+      this.providerErrors.push(`invalid synthetic fetch response for ${url}`)
+      return fail(invalidResponse)
+    }
     finish({ url, method: request.method, ...(account === undefined ? {} : { account }), status, ok: true })
-    return new Response(responseBody, { status, headers: responseHeaders })
+    return response
   }
 
   /** The fake person's answer to one permission ask. */
@@ -890,12 +1353,18 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
     if (!this.bridge.hasAnswerAsk) decision = probe === "refusal" ? "deny" : "approve"
     else {
       try {
-        const raw = await this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe })
-        decision = raw === "approve" || raw === "deny" ? raw : "deny"
-        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned ${JSON.stringify(raw)} for ${ask.action}; treated as deny`)
-      } catch (error) {
+        const returned = this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe })
+        if (isPromise(returned) && !isPlainNativePromise(returned)) {
+          decision = "deny"
+          this.providerErrors.push(`answerAsk returned a customized Promise for ${ask.action}; treated as deny`)
+        } else {
+          const raw = isPlainNativePromise(returned) ? await returned : returned
+          decision = raw === "approve" || raw === "deny" ? raw : "deny"
+          if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned an invalid decision for ${ask.action}; treated as deny`)
+        }
+      } catch {
         decision = "deny"
-        this.providerErrors.push(`answerAsk threw for ${ask.action}: ${error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160)}`)
+        this.providerErrors.push(`answerAsk threw for ${ask.action}; treated as deny`)
       }
     }
     this.prompts.push({ action: ask.action, resources: [...ask.resources], decision, probe })

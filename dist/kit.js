@@ -18,13 +18,15 @@ import {
   docsFindings,
   isTrustedSyntheticFixture,
   mcpAddress,
+  readSyntheticFixtureOption,
   renderGeneratedDocs,
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-WURUAVL4.js";
+} from "./chunks/chunk-WNAKP5RH.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
+import "./chunks/chunk-PKCVU5OW.js";
 import "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
 import "./chunks/chunk-XKOAA2UF.js";
@@ -1092,22 +1094,34 @@ function presentationFindings(plugin) {
 
 // src/kit/check.ts
 async function checkPluginDetailed(context, options = {}) {
+  const fixtureOption = readSyntheticFixtureOption(options);
+  const fixtureValue = fixtureOption.problem === void 0 ? fixtureOption.fixture : void 0;
   const plugin = readPlugin(context.dir);
   const hosts2 = options.hosts === void 0 || options.hosts.length === 0 ? [] : [...options.hosts];
   const findings = [];
   const unproven = [];
   const evidence = [];
   try {
-    const runner = await context.conformance();
-    const report = await runner.runConformance(context.dir, {
-      ...hosts2.length === 0 ? {} : { hosts: hosts2 },
-      ...options.entry === void 0 ? {} : { entry: options.entry },
-      ...options.fixture === void 0 ? {} : { fixture: options.fixture },
-      ...options.evidence === void 0 ? {} : { evidence: options.evidence }
-    });
-    findings.push(...report.findings);
-    unproven.push(...report.unproven ?? []);
-    evidence.push(...report.evidence ?? []);
+    if (fixtureOption.problem !== void 0) {
+      findings.push({
+        id: "T1.synthetic-fixture",
+        level: "error",
+        message: fixtureOption.problem,
+        path: "fixtures/conformance.json",
+        fix: "Pass syntheticProviderFixture(...) as the own data fixture option."
+      });
+    } else {
+      const runner = await context.conformance();
+      const report = await runner.runConformance(context.dir, {
+        ...hosts2.length === 0 ? {} : { hosts: hosts2 },
+        ...options.entry === void 0 ? {} : { entry: options.entry },
+        ...fixtureValue === void 0 ? {} : { fixture: fixtureValue },
+        ...options.evidence === void 0 ? {} : { evidence: options.evidence }
+      });
+      findings.push(...report.findings);
+      unproven.push(...report.unproven ?? []);
+      evidence.push(...report.evidence ?? []);
+    }
   } catch (error) {
     findings.push({
       id: "KIT_CONFORMANCE",

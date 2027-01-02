@@ -9,7 +9,7 @@
  * committed file carries an app name, a `main` link or a secret, the package is private and publishes to no registry,
  * every local `SHA256SUMS` names bare files, and the kit is not in a runtime build.
  */
-import type { SyntheticProviderFixture } from "../internal/synthetic.js";
+import { type SyntheticProviderFixture } from "../internal/synthetic.js";
 import type { CommandContext, Finding, ProbeEvidence, UnprovenCheck } from "./types.js";
 import type { EvidenceOptions } from "../internal/conformance/report.js";
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */

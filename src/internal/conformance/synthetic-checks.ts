@@ -10,6 +10,7 @@ import { canonicalJson, ownerProblems, type Manifest } from "../../manifest.ts"
 import { isMutatingMethod, serverOf, toolAction, type PermissionRule } from "../../access.ts"
 import type { HostRun, InvokeMcpInput, RpcAnswer } from "../host/index.ts"
 import {
+  fixtureOptionsProblems,
   isTrustedSyntheticFixture,
   syntheticFixtureSpec,
   type SyntheticAccountSpec,
@@ -186,6 +187,19 @@ export function syntheticFixtureProblem(manifest: Manifest, fixture: unknown): F
     return error("T1.synthetic-fixture", `the synthetic provider fixture was built for ${spec.plugin}, not ${manifest.plugin.name}`, {
       path: "capabilities.plugin.name",
       fix: "Pass plugin: capabilities.plugin.name to syntheticProviderFixture.",
+    })
+  }
+  const accounts = spec.accounts ?? []
+  const effectiveOptions = {
+    ...(spec.options ?? {}),
+    access: "all",
+    ...(accounts.length === 0 ? {} : { accounts: Object.fromEntries(accounts.map((account) => [account.alias, account.profile ?? {}])) }),
+  }
+  const optionProblems = fixtureOptionsProblems(manifest, effectiveOptions)
+  if (optionProblems.length > 0) {
+    return error("T1.synthetic-fixture", `the synthetic provider fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}`, {
+      path: "capabilities.options",
+      fix: "Pass fixture options and account profiles that satisfy the plugin's options schema, including its closed fields and value constraints.",
     })
   }
   return undefined

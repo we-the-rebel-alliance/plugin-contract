@@ -1,3 +1,4 @@
+import type { Manifest } from "../manifest.js";
 export type SyntheticAskDecision = "approve" | "deny";
 export type SyntheticAskProbe = "normal" | "refusal" | "approval" | "repeat" | "uncertain";
 export interface SyntheticAsk {
@@ -107,6 +108,20 @@ export interface SyntheticMcpCallRecord {
     readonly arguments: Readonly<Record<string, unknown>>;
     ok: boolean;
 }
+/** One OpenCode 2.6.7 MCP connection status, shaped as `ctx.mcp.list()` answers `entry.status`. */
+export type SyntheticMcpStatus = {
+    readonly status: "connected";
+} | {
+    readonly status: "pending";
+} | {
+    readonly status: "disabled";
+} | {
+    readonly status: "failed";
+    readonly error: string;
+} | {
+    readonly status: "needs_auth";
+    readonly error: string;
+};
 export interface SyntheticProviderContext {
     /** Mutable in-memory provider state, cloned for this adapter invocation and returned to the isolated worker. */
     readonly state: Record<string, unknown>;
@@ -120,6 +135,12 @@ export interface SyntheticProviderFixtureSpec {
     /** The plugin's manifest name (`capabilities.plugin.name`). */
     readonly plugin: string;
     readonly accounts?: readonly SyntheticAccountSpec[] | undefined;
+    /**
+     * Plugin-specific non-secret JSON options passed as `ctx.options` in T1 host runs. The fixture refuses authority
+     * fields (`access`, `accounts`, `allowUntestedHost`), execution fields and prototype keys; real credentials are
+     * refused like every other fixture value.
+     */
+    readonly options?: Readonly<Record<string, unknown>> | undefined;
     /** Initial in-memory provider state; must be JSON-serializable. */
     readonly state?: Readonly<Record<string, unknown>> | undefined;
     /** Valid method inputs for the synthetic probes, keyed by method name. */
@@ -133,6 +154,11 @@ export interface SyntheticProviderFixtureSpec {
     readonly fetch?: ((request: SyntheticFetchRequest, context: SyntheticProviderContext) => SyntheticFetchResponse | Promise<SyntheticFetchResponse>) | undefined;
     /** Controlled mock MCP backend: vendor tools and their in-memory dispatch. */
     readonly mcp?: SyntheticMcpBackend | undefined;
+    /**
+     * Controlled `ctx.mcp.list()` connection status per configured server name, using the OpenCode 2.6.7 status union.
+     * A configured server with no entry reports `{ status: "connected" }`.
+     */
+    readonly mcpStatus?: Readonly<Record<string, SyntheticMcpStatus>> | undefined;
     /** The fake person's answer to an OpenCode permission ask, per probe. */
     readonly answerAsk?: SyntheticAskHandler | undefined;
     /** Optional declared uncertain-path focus; every mutation's uncertain path is measured regardless. */
@@ -144,9 +170,11 @@ export interface SyntheticProviderFixture {
     readonly kind: "synthetic-provider-fixture";
     readonly plugin: string;
     readonly accounts: readonly SyntheticAccountSpec[];
+    readonly options: Readonly<Record<string, unknown>>;
     readonly state: Readonly<Record<string, unknown>>;
     readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>;
     readonly uncertain?: {
         readonly method: string;
     } | undefined;
@@ -155,8 +183,10 @@ export interface SyntheticProviderFixture {
 export interface SyntheticRuntimeView {
     readonly plugin: string;
     readonly accounts: readonly SyntheticAccountSpec[];
+    readonly options: Readonly<Record<string, unknown>>;
     readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>;
     readonly state: Record<string, unknown>;
     readonly effects: readonly SyntheticEffect[];
     readonly requests: readonly SyntheticRequestRecord[];
@@ -177,9 +207,11 @@ export interface SyntheticRuntimeView {
 export interface SyntheticSerializedFixture {
     readonly plugin: string;
     readonly accounts: readonly SyntheticAccountSpec[];
+    readonly options: Readonly<Record<string, unknown>>;
     readonly state: Readonly<Record<string, unknown>>;
     readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>;
     readonly uncertain?: {
         readonly method: string;
     } | undefined;
@@ -224,6 +256,21 @@ export interface SyntheticAdapterBridge {
     ask(ask: SyntheticAsk): Promise<SyntheticAskDecision>;
     mcpCall(call: SyntheticMcpCall, context: SyntheticAdapterCallContext): Promise<SyntheticAdapterOutcome>;
 }
+/** Descriptor-validate and clone ordinary JSON data crossing the parent/worker adapter bridge before IPC can serialize it. */
+export declare function cloneSyntheticJson<T>(value: T, what: string): T;
+/** Read the fixture option once from an own data descriptor without invoking own or inherited accessors. */
+export declare function readSyntheticFixtureOption(options: unknown): {
+    readonly fixture: SyntheticProviderFixture | undefined;
+    readonly problem?: string;
+};
+/** True only for uncustomized native promises from this realm; subclass and property-customized promises are rejected without invocation. */
+export declare function isPlainNativePromise(value: unknown): value is Promise<unknown>;
+/** Descriptor-validate and clone host plugin options input before any spread, IPC or schema validation can access nested getters. */
+export declare function cloneSyntheticHostOptions(value: unknown, what?: string): Record<string, unknown>;
+/** Validate synthetic response headers without invoking accessors, returning their plain string map when present. */
+export declare function validateSyntheticResponseHeaders(headers: unknown, where?: string): Record<string, string> | undefined;
+/** Reject real-looking credentials in provider state without echoing the unsafe leaves. */
+export declare function checkSyntheticStateCredentials(value: unknown, what?: string): void;
 /** Create a trusted, typed synthetic provider fixture. The only way to make one conformance accepts. */
 export declare function syntheticProviderFixture(spec: SyntheticProviderFixtureSpec): SyntheticProviderFixture;
 /** True only for a fixture object created by {@link syntheticProviderFixture}; copies and plain objects are refused. */
@@ -235,6 +282,8 @@ export declare function serializeSyntheticFixture(fixture: SyntheticProviderFixt
     readonly serialized: SyntheticSerializedFixture;
     readonly adapters: SyntheticFixtureAdapters;
 };
+/** Validate effective fixture options against the plugin manifest's closed options schema. */
+export declare function fixtureOptionsProblems(manifest: Manifest, options: Readonly<Record<string, unknown>>): string[];
 /** An error representing a provider failure whose effect may already have happened. */
 export declare class SyntheticUncertainError extends Error {
     constructor(message?: string);
@@ -255,8 +304,10 @@ export interface SyntheticRuntimeInit {
 export declare class SyntheticRuntime implements SyntheticRuntimeView {
     readonly plugin: string;
     readonly accounts: readonly SyntheticAccountSpec[];
+    readonly options: Readonly<Record<string, unknown>>;
     readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>;
     state: Record<string, unknown>;
     readonly effects: SyntheticEffect[];
     readonly requests: SyntheticRequestRecord[];
@@ -303,12 +354,12 @@ export declare class SyntheticRuntime implements SyntheticRuntimeView {
             readonly account: string;
         };
     } | undefined;
-    /** What the fake `ctx.mcp.list()` answers: the mock servers the plugin registered through `ctx.mcp.transform`. */
+    /** What the fake `ctx.mcp.list()` answers: the servers the plugin registered through `ctx.mcp.transform`, with controlled status. */
     mcpList(): {
         readonly data: readonly {
             readonly name: string;
+            readonly status: SyntheticMcpStatus;
             readonly integrationID: string;
-            readonly config: unknown;
         }[];
     };
     /** @internal Record one `ctx.mcp.transform` server config. */

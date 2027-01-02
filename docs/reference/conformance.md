@@ -230,10 +230,56 @@ const report = await runConformance(pluginDir, {
 - `accounts` supply the plugin's own profiles and clearly synthetic credentials (`synthetic-…`; real-looking secrets
   are refused). The child resolves fake OpenCode integration/OAuth connections from them and injects environment
   variables named by a profile's `credential.kind: "env"` only in its own isolated environment.
+- `options` supply the plugin's own non-secret JSON options to every T1 host run as `ctx.options`, for example an
+  HTTPS `.test` endpoint the plugin's manifest declares. They are read from own data descriptors on the fixture spec,
+  without inherited or accessor execution, and validated against the plugin's closed `capabilities.options` schema
+  (including account profiles) before lazy-entry parity or any host runs, so invalid values cannot execute or import an
+  awake plugin.
+  Ordinary data-only structures are checked by descriptors before serialization or getters: dates, class instances,
+  maps, callable `toJSON` serializers, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol
+  fields and real-looking string leaves or keys are refused without echoing secrets. Fixture construction reads own data
+  descriptors for accounts, profiles, state, inputs, tools and top-level fields before validation, ignoring inherited
+  getters and rejecting accessors without invoking them while keeping adapter functions as functions. Valid data is
+  cloned and frozen, and included in the fixture digest. Every public entry reads the fixture option once from an own
+  data descriptor (for ordinary and callable options objects) before any spread, evidence digest, validation or
+  serialization, rejects own or inherited accessors and invalid trusted fixtures with evidence before setup, and reuses
+  that single validated fixture throughout. Reserved authority and execution keys (`access`,
+  `accounts`, `allowUntestedHost`, `execution`) are refused at every depth in fixture options, and prototype keys
+  (`__proto__`, `constructor`, `prototype`) and any `toJSON` key are refused for fixture options and MCP status, while
+  ordinary JSON provider state, inputs, profiles and adapter results keep own keys such as these as data without
+  mutating prototypes or running serializers or getters.
+- `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
+  OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
+  `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports
+  `{ status: "connected" }` even for inherited object names; each entry also carries its `name` and `integrationID`.
+  Status data is strict JSON, screened for real-looking leaves and keys, cloned, frozen and part of the fixture digest.
+  Worker snapshots expose frozen detached copies of options and status data.
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
-  child. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`,
-  `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
+  child. The parent bridge descriptor-validates and clones returned state, effects, response body and output to plain
+  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only plain, uncustomised
+  native Promises are awaited; Promise subclasses, customised promises, sync adapter returns, custom thenables and
+  `then` accessors are descriptor-checked or rejected without invoking properties. Adapter error `name`, `message` and
+  `code` fields are read descriptor-only through the prototype chain with a safe fallback, and adapter errors and
+  uncertainty still carry the mutated state and recorded effects as evidence. Provider state is read from its own data
+  descriptor and must stay a plain object on success and errors, with effects absorbed independently when state is
+  invalid; unsafe provider state credentials are rejected without echoing values while valid recorded effects stay
+  visible. Host and fixture options are descriptor-validated, including nested account profiles, before merging, IPC or
+  schema validation. Synthetic fixture options, host options and account profiles are validated against the installed
+  plugin package manifest identity and closed capabilities.options schema before any worker import or setup, even when
+  the caller omits or supplies stale metadata. Bare no-fixture probing preserves recorded aliases only when empty
+  placeholder profiles satisfy the installed schema; otherwise startup and cursor restart use the default account and
+  mark alias/account probes unproven instead of hard failures, with one canonical unproven evidence record per host.
+  Fixture-supplied values and host-supplied values are each validated independently against the installed schema so
+  neither can mask an invalid value from the other, while valid partial values merge; supplied host account profiles
+  are validated before fixture profiles replace them, and fixture profiles and user options remain strictly
+  validated. Omitted
+  response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
+  invalid header names or values, bodies supplied with 204/205/304, and failed response construction stay failures;
+  malformed status metadata is checked by its own descriptor before traversing provider data and never echoes its
+  value, keys or traps into errors or requests, and a request is marked successful only after the Response is
+  constructed. A mutation must declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>`
+  with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted
   side meaning absent. Direct paths compare ordered values exactly; identity paths require exactly one matching entity
   before/after and no unrelated collection changes, and state outside `path` must be restored. State snapshots are
@@ -518,5 +564,5 @@ and fails when a block is missing or differs from the manifest.
 | `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, effects/asks/denied/MCP checks with a trusted fixture, the catalogue test and the simulated untested-host check |
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `syntheticProviderFixture`, `isTrustedSyntheticFixture` | create and identify the trusted, typed programmatic synthetic provider fixture |
-| `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
+| `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpStatus`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
 | `ConformanceOptions`, `ConformanceReport`, `EvidenceCause`, `EvidenceCounts`, `EvidenceExpectedEffect`, `EvidenceFixture`, `EvidenceOptions`, `EvidenceStatus`, `Finding`, `ProbeEvidence`, `UnprovenCheck` | the options (including the optional trusted `fixture` and release evidence metadata), the report, its per-probe evidence types, one finding and one unproven check |

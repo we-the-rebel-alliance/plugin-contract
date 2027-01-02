@@ -30,6 +30,37 @@ describe("per-probe evidence", () => {
     assert.equal(a.entries[0]?.sdk, "2.6.7")
   })
 
+  test("fixture options and MCP status change the canonical digest", () => {
+    const base = syntheticProviderFixture({
+      plugin: "fixture",
+      options: { endpoint: "https://api.options.test", nested: { a: 1, b: 2 } },
+      mcpStatus: { alpha: { status: "connected" }, beta: { status: "needs_auth", error: "synthetic sign-in" } },
+    })
+    const reordered = syntheticProviderFixture({
+      plugin: "fixture",
+      options: { nested: { b: 2, a: 1 }, endpoint: "https://api.options.test" },
+      mcpStatus: { beta: { status: "needs_auth", error: "synthetic sign-in" }, alpha: { status: "connected" } },
+    })
+    const changedOption = syntheticProviderFixture({
+      plugin: "fixture",
+      options: { endpoint: "https://api.changed.test", nested: { a: 1, b: 2 } },
+      mcpStatus: { alpha: { status: "connected" }, beta: { status: "needs_auth", error: "synthetic sign-in" } },
+    })
+    const changedStatus = syntheticProviderFixture({
+      plugin: "fixture",
+      options: { endpoint: "https://api.options.test", nested: { a: 1, b: 2 } },
+      mcpStatus: { alpha: { status: "connected" }, beta: { status: "failed", error: "synthetic failure" } },
+    })
+    const digestOf = (fixture: ReturnType<typeof syntheticProviderFixture>): string | undefined => {
+      const collector = new EvidenceCollector({ fixture })
+      collector.record({ check: "T1.example", path: "capabilities.methods.status", probe: "one", status: "measured", host: "2.6.7" })
+      return collector.entries[0]?.fixture.digest
+    }
+    assert.equal(digestOf(base), digestOf(reordered), "canonical option and status order does not change the digest")
+    assert.notEqual(digestOf(base), digestOf(changedOption), "different plugin options change the digest")
+    assert.notEqual(digestOf(base), digestOf(changedStatus), "different MCP status changes the digest")
+  })
+
   test("fixtures with adapter callbacks mark identity unknown instead of claiming opposite ask decisions share a digest", () => {
     const approve = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: {}, answerAsk: () => "approve" })
     const deny = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: {}, answerAsk: () => "deny" })
@@ -128,6 +159,21 @@ describe("per-probe evidence", () => {
     ])
     assert.equal(fallback.length, 2)
     assert.notEqual(fallback[0]?.check, fallback[1]?.check)
+  })
+
+  test("compiled conformance export exposes fixture options and MCP status validation", async () => {
+    const compiled = (await import("../dist/conformance.js")) as typeof import("../src/conformance.ts")
+    assert.equal(typeof compiled.syntheticProviderFixture, "function")
+    const fixture = compiled.syntheticProviderFixture({
+      plugin: "fixture",
+      options: { endpoint: "https://api.compiled.test", nested: { retries: 2 } },
+      mcpStatus: { alpha: { status: "needs_auth", error: "synthetic sign-in required" } },
+    })
+    assert.equal(fixture.options["endpoint"], "https://api.compiled.test")
+    assert.equal(Object.isFrozen(fixture.options["nested"]), true)
+    assert.equal(Object.isFrozen(fixture.mcpStatus["alpha"]), true)
+    assert.throws(() => compiled.syntheticProviderFixture({ plugin: "fixture", options: { endpoint: new Date() } as never }), /ordinary JSON object/)
+    assert.throws(() => compiled.syntheticProviderFixture({ plugin: "fixture", mcpStatus: { alpha: { status: "failed" } as never } }), /only status and error|error/)
   })
 
   test("runConformance rejects malformed release evidence metadata", async () => {
