@@ -1567,13 +1567,34 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
   test("proves plan positive, refusal/zero effect, approved one effect, identical repeat, uncertain path, asks, denied routes and mock MCP", { skip: skipHost, timeout: 180_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const fixture = providerFixture({ reorderPreviewState: true })
+    const evidence = new EvidenceCollector({ fixture, directory: providerDirectory })
     const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", {
       fixture,
       realAccounts: true,
-      accountMethod: "events_list",
+      accountMethod: "probe",
       accountCursor: { method: "events_list", account: "work", other: "personal" },
+      evidence,
     })
     assert.deepEqual(inspection.findings, [], inspection.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    const accountProbes = evidence.entries.filter(
+      (entry) =>
+        entry.check === "T1.accounts" &&
+        entry.path === "capabilities.methods.probe.accounts" &&
+        (entry.probe.startsWith("account:") || entry.probe.startsWith("fixture-account:")),
+    )
+    assert.deepEqual(
+      accountProbes.map((entry) => entry.probe).sort(),
+      ["account:personal", "account:work", "fixture-account:personal", "fixture-account:work"],
+      "host account probes keep historical bare labels and fixture positive reads carry their own provenance",
+    )
+    for (const alias of ["work", "personal"]) {
+      const host = accountProbes.find((entry) => entry.probe === `account:${alias}`)
+      const fixtureProbe = accountProbes.find((entry) => entry.probe === `fixture-account:${alias}`)
+      assert.equal(host?.status, "measured")
+      assert.equal(fixtureProbe?.status, "measured")
+      assert.equal(fixtureProbe?.observed?.effects, 0)
+      assert.notDeepEqual(host, fixtureProbe, `host and fixture positive account probes for ${alias} are distinct`)
+    }
     const checks = inspection.checks ?? []
     for (const check of [
       "T1.synthetic-fixture",

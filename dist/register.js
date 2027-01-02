@@ -28,11 +28,11 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-4LBPV5IC.js";
+} from "./chunks/chunk-MJM67R4U.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-H2FKL4QB.js";
+} from "./chunks/chunk-UPJ6FJQT.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -40,7 +40,7 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-WPYB3MRD.js";
+} from "./chunks/chunk-SEKPENAH.js";
 import {
   COMMIT_INPUT,
   PLAN_OUTPUT,
@@ -51,18 +51,18 @@ import {
   validateCommitInput,
   validatePlanAnswer,
   validateWithDetails
-} from "./chunks/chunk-PKCVU5OW.js";
+} from "./chunks/chunk-X4BACY2D.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-XKOAA2UF.js";
-import "./chunks/chunk-5E4HDGAO.js";
+import "./chunks/chunk-XAVTOH5Z.js";
+import "./chunks/chunk-A3IPJPJU.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-GDK5LUBN.js";
-import "./chunks/chunk-GROS6JRZ.js";
+} from "./chunks/chunk-G4APZZM5.js";
+import "./chunks/chunk-FK26UQGW.js";
 import {
   SHORTFALL_FIXES,
   accountProblem,
@@ -84,18 +84,18 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-KLDYWWE6.js";
+} from "./chunks/chunk-E3U7T4CF.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-2HYOMBZT.js";
+} from "./chunks/chunk-4S6TDEZA.js";
 import {
   MANIFEST_SCHEMA,
   operationIdFieldBounds,
   operationIdFieldSchemaProblem
-} from "./chunks/chunk-V3T7KZXA.js";
-import "./chunks/chunk-6IW6MCE7.js";
-import "./chunks/chunk-D2G3UR3D.js";
+} from "./chunks/chunk-7KGBARF4.js";
+import "./chunks/chunk-BTAYDRYT.js";
+import "./chunks/chunk-3EJZFCFL.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
@@ -110,7 +110,7 @@ import {
   startTraceparent
 } from "./chunks/chunk-L5LIVR7G.js";
 import "./chunks/chunk-APLWWAYC.js";
-import "./chunks/chunk-LIVEREO5.js";
+import "./chunks/chunk-JPGWPOYA.js";
 import {
   METHOD_CLASSES,
   hostInRange
@@ -124,9 +124,9 @@ import "./chunks/chunk-6KQAGICJ.js";
 import {
   canonicalJson,
   manifestHash
-} from "./chunks/chunk-CNJQ3PVG.js";
-import "./chunks/chunk-X56YRRWL.js";
-import "./chunks/chunk-2UPJXCU7.js";
+} from "./chunks/chunk-GYVQNE47.js";
+import "./chunks/chunk-NVG2HKHF.js";
+import "./chunks/chunk-4TLFLV3Z.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/register/register.ts

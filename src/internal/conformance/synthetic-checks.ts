@@ -420,6 +420,15 @@ function stateTransitionProblem(before: unknown, after: unknown, expected: Synth
   )
 }
 
+/** The method the fixture-backed positive account probe selects, when one exists. */
+export function syntheticAccountMethod(manifest: Manifest): string | undefined {
+  return manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny"
+    ? "probe"
+    : Object.entries(manifest.methods).find(
+        ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === undefined && item.plans !== true && item.effect !== "deny",
+      )?.[0]
+}
+
 /**
  * Measured effects for every plan invocation, refused path, approved mutation, identical repeat, every mutation's
  * uncertain path, and positive account probes.
@@ -430,6 +439,7 @@ export async function syntheticEffectFindings(
   fixture: SyntheticProviderFixture,
   aliases: readonly string[],
   evidence?: EvidenceSink,
+  options: { readonly distinguishAccountProbes?: boolean | undefined } = {},
 ): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
   const findings: Finding[] = []
   const checks = new Set<string>()
@@ -1025,12 +1035,8 @@ export async function syntheticEffectFindings(
 
   // Positive account probe for every synthetic alias: an empty alias/profile set never proves account behaviour.
   if (manifest.accounts !== undefined && context.aliases.length > 0) {
-    const method =
-      manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny"
-        ? "probe"
-        : Object.entries(manifest.methods).find(
-            ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === undefined && item.plans !== true && item.effect !== "deny",
-          )?.[0]
+    const method = syntheticAccountMethod(manifest)
+    const accountProbe = (alias: string): string => (options.distinguishAccountProbes === true ? `fixture-account:${alias}` : `account:${alias}`)
     if (method !== undefined) {
       checks.add("T1.accounts")
       for (const alias of context.aliases) {
@@ -1041,7 +1047,7 @@ export async function syntheticEffectFindings(
             fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`,
           })
           findings.push(missing)
-          evidence?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method })
+          evidence?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: accountProbe(alias), status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method })
           continue
         }
         const beforeFindings = findings.length
@@ -1077,7 +1083,7 @@ export async function syntheticEffectFindings(
         recordStepEvidence(evidence, findings, beforeFindings, {
           check: "T1.accounts",
           path: `capabilities.methods.${method}.accounts`,
-          probe: `account:${alias}`,
+          probe: accountProbe(alias),
           host: run.version,
           effectMethod: method,
           before: beforeSnapshot,

@@ -9,13 +9,13 @@ import {
 } from "./chunk-5AR5FGK4.js";
 import {
   validate
-} from "./chunk-PKCVU5OW.js";
+} from "./chunk-X4BACY2D.js";
 import {
   verifyGrant
 } from "./chunk-YY7HMINI.js";
 import {
   acceptAnswer
-} from "./chunk-XKOAA2UF.js";
+} from "./chunk-XAVTOH5Z.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -30,7 +30,7 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-KLDYWWE6.js";
+} from "./chunk-E3U7T4CF.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -40,18 +40,18 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-2HYOMBZT.js";
+} from "./chunk-4S6TDEZA.js";
 import {
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-V3T7KZXA.js";
+} from "./chunk-7KGBARF4.js";
 import {
   paramSchemaProblems
-} from "./chunk-6IW6MCE7.js";
+} from "./chunk-BTAYDRYT.js";
 import {
   checkOutput
-} from "./chunk-D2G3UR3D.js";
+} from "./chunk-3EJZFCFL.js";
 import {
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   aliasProblem,
@@ -76,7 +76,7 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-LIVEREO5.js";
+} from "./chunk-JPGWPOYA.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
@@ -92,19 +92,19 @@ import {
 import {
   canonicalJson,
   manifestHash
-} from "./chunk-CNJQ3PVG.js";
+} from "./chunk-GYVQNE47.js";
 import {
   fromJSONSchema
-} from "./chunk-X56YRRWL.js";
+} from "./chunk-NVG2HKHF.js";
 import {
   __commonJS,
   __require,
   __toESM
 } from "./chunk-YDSBVU62.js";
 
-// node_modules/js-yaml/lib/js-yaml/common.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/common.js
 var require_common = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/common.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/common.js"(exports, module) {
     "use strict";
     function isNothing(subject) {
       return typeof subject === "undefined" || subject === null;
@@ -147,9 +147,9 @@ var require_common = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/exception.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/exception.js
 var require_exception = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/exception.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/exception.js"(exports, module) {
     "use strict";
     function YAMLException(reason, mark) {
       Error.call(this);
@@ -177,9 +177,9 @@ var require_exception = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/mark.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/mark.js
 var require_mark = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/mark.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/mark.js"(exports, module) {
     "use strict";
     var common = require_common();
     function Mark(name, buffer, position, line, column) {
@@ -235,9 +235,9 @@ var require_mark = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type.js
 var require_type = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type.js"(exports, module) {
     "use strict";
     var YAMLException = require_exception();
     var TYPE_CONSTRUCTOR_OPTIONS = [
@@ -294,9 +294,9 @@ var require_type = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema.js
 var require_schema = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -382,9 +382,9 @@ var require_schema = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/str.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/str.js
 var require_str = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/str.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/str.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:str", {
@@ -396,9 +396,9 @@ var require_str = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/seq.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/seq.js
 var require_seq = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/seq.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/seq.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:seq", {
@@ -410,9 +410,9 @@ var require_seq = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/map.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/map.js
 var require_map = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/map.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/map.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:map", {
@@ -424,9 +424,9 @@ var require_map = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema/failsafe.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema/failsafe.js
 var require_failsafe = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema/failsafe.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema/failsafe.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -439,9 +439,9 @@ var require_failsafe = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/null.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/null.js
 var require_null = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/null.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/null.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlNull(data) {
@@ -479,9 +479,9 @@ var require_null = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/bool.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/bool.js
 var require_bool = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/bool.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/bool.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlBoolean(data) {
@@ -516,9 +516,9 @@ var require_bool = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/int.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/int.js
 var require_int = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/int.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/int.js"(exports, module) {
     "use strict";
     var common = require_common();
     var Type = require_type();
@@ -649,9 +649,9 @@ var require_int = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/float.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/float.js
 var require_float = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/float.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/float.js"(exports, module) {
     "use strict";
     var common = require_common();
     var Type = require_type();
@@ -744,9 +744,9 @@ var require_float = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema/json.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema/json.js
 var require_json = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema/json.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema/json.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -763,9 +763,9 @@ var require_json = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema/core.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema/core.js
 var require_core = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema/core.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema/core.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -776,9 +776,9 @@ var require_core = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/timestamp.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/timestamp.js
 var require_timestamp = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/timestamp.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/timestamp.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var YAML_DATE_REGEXP = new RegExp(
@@ -837,9 +837,9 @@ var require_timestamp = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/merge.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/merge.js
 var require_merge = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/merge.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/merge.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlMerge(data) {
@@ -852,9 +852,9 @@ var require_merge = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/binary.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/binary.js
 var require_binary = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/binary.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/binary.js"(exports, module) {
     "use strict";
     var NodeBuffer;
     try {
@@ -945,9 +945,9 @@ var require_binary = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/omap.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/omap.js
 var require_omap = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/omap.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/omap.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -982,9 +982,9 @@ var require_omap = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/pairs.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/pairs.js
 var require_pairs = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/pairs.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/pairs.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _toString = Object.prototype.toString;
@@ -1020,9 +1020,9 @@ var require_pairs = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/set.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/set.js
 var require_set = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/set.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/set.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -1047,9 +1047,9 @@ var require_set = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema/default_safe.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema/default_safe.js
 var require_default_safe = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema/default_safe.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema/default_safe.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -1070,9 +1070,9 @@ var require_default_safe = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/js/undefined.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/js/undefined.js
 var require_undefined = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/js/undefined.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/js/undefined.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveJavascriptUndefined() {
@@ -1097,9 +1097,9 @@ var require_undefined = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/js/regexp.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/js/regexp.js
 var require_regexp = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/js/regexp.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/js/regexp.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveJavascriptRegExp(data) {
@@ -1141,9 +1141,9 @@ var require_regexp = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/type/js/function.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/type/js/function.js
 var require_function = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/type/js/function.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/type/js/function.js"(exports, module) {
     "use strict";
     var esprima;
     try {
@@ -1196,9 +1196,9 @@ var require_function = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/schema/default_full.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/schema/default_full.js
 var require_default_full = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/schema/default_full.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/schema/default_full.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = Schema.DEFAULT = new Schema({
@@ -1214,9 +1214,9 @@ var require_default_full = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/loader.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/loader.js
 var require_loader = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/loader.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/loader.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -2368,9 +2368,9 @@ var require_loader = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml/dumper.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml/dumper.js
 var require_dumper = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml/dumper.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml/dumper.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -2916,9 +2916,9 @@ var require_dumper = __commonJS({
   }
 });
 
-// node_modules/js-yaml/lib/js-yaml.js
+// ../pc236/node_modules/js-yaml/lib/js-yaml.js
 var require_js_yaml = __commonJS({
-  "node_modules/js-yaml/lib/js-yaml.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/lib/js-yaml.js"(exports, module) {
     "use strict";
     var loader = require_loader();
     var dumper = require_dumper();
@@ -2951,9 +2951,9 @@ var require_js_yaml = __commonJS({
   }
 });
 
-// node_modules/js-yaml/index.js
+// ../pc236/node_modules/js-yaml/index.js
 var require_js_yaml2 = __commonJS({
-  "node_modules/js-yaml/index.js"(exports, module) {
+  "../pc236/node_modules/js-yaml/index.js"(exports, module) {
     "use strict";
     var yaml2 = require_js_yaml();
     module.exports = yaml2;
@@ -17643,7 +17643,12 @@ function stateTransitionProblem(before, after, expected) {
   }
   return identitySideProblem("before", beforeLocation, hasBefore, transition.before, transition.path, transition.identity) ?? identitySideProblem("after", afterLocation, hasAfter, transition.after, transition.path, transition.identity);
 }
-async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence2) {
+function syntheticAccountMethod(manifest) {
+  return manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny" ? "probe" : Object.entries(manifest.methods).find(
+    ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === void 0 && item.plans !== true && item.effect !== "deny"
+  )?.[0];
+}
+async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence2, options = {}) {
   const findings = [];
   const checks = /* @__PURE__ */ new Set();
   const synthetic = run.synthetic;
@@ -18207,9 +18212,8 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
     await proveUncertain(method, () => run.call(method, input.input, { rules: askRules(action), askProbe: "uncertain" }), expected);
   }
   if (manifest.accounts !== void 0 && context.aliases.length > 0) {
-    const method = manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny" ? "probe" : Object.entries(manifest.methods).find(
-      ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === void 0 && item.plans !== true && item.effect !== "deny"
-    )?.[0];
+    const method = syntheticAccountMethod(manifest);
+    const accountProbe = (alias) => options.distinguishAccountProbes === true ? `fixture-account:${alias}` : `account:${alias}`;
     if (method !== void 0) {
       checks.add("T1.accounts");
       for (const alias of context.aliases) {
@@ -18220,7 +18224,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
             fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`
           });
           findings.push(missing);
-          evidence2?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method });
+          evidence2?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: accountProbe(alias), status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method });
           continue;
         }
         const beforeFindings = findings.length;
@@ -18256,7 +18260,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence
         recordStepEvidence(evidence2, findings, beforeFindings, {
           check: "T1.accounts",
           path: `capabilities.methods.${method}.accounts`,
-          probe: `account:${alias}`,
+          probe: accountProbe(alias),
           host: run.version,
           effectMethod: method,
           before: beforeSnapshot,
@@ -19513,7 +19517,9 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...askEffects.findings);
     let effectChecks = [];
     if (fixture !== void 0) {
-      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence2);
+      const syntheticMethod = syntheticAccountMethod(manifest);
+      const collision = options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 && syntheticMethod !== void 0 && syntheticMethod === accountMethodFor(manifest, options.accountMethod);
+      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence2, { distinguishAccountProbes: collision });
       findings.push(...effects.findings);
       effectChecks = effects.checks;
       const mcp = await mcpMutationFindings(manifest, run, fixture, aliases, evidence2);
@@ -20261,9 +20267,12 @@ async function grantAliasFindings(manifest, run, aliases, hasFixture = false, un
   }
   return findings;
 }
+function accountMethodFor(manifest, preferred) {
+  return preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
+}
 async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor, hasFixture = false, unproven = [], evidence2) {
   if (manifest.accounts === void 0 || aliases.length < 2) return [];
-  const method = preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
+  const method = accountMethodFor(manifest, preferred);
   if (method === void 0) return [];
   const findings = [];
   const recordStep = (beforeFindings, probe, path, before, cause, reason, failureCode) => {

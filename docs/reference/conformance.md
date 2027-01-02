@@ -312,7 +312,7 @@ separate.
 Each `runConformance` report carries `evidence`, one record per probe. A consumer can tell a measured effect from a probe
 that could not run without reading free text: `status` is `measured`, `unproven`, `failed` or `not-run`, and a
 non-measured record names its `cause`. `check` and `path` point at the stable check id and declared manifest path;
-`probe` keeps repeated paths distinct (`approved`, `rpc-ask-refusal`, `account:work`, `capture:<source>`, `replay:<source>`).
+`probe` keeps repeated paths distinct (`approved`, `rpc-ask-refusal`, `account:work` for host account probes, `fixture-account:work` when a fixture positive account probe shares its path with a host account probe, `capture:<source>`, `replay:<source>`).
 `fixture` names the fixture identity: `synthetic` with `identity: "proven"` and the SHA-256 of the canonical data-only
 programmatic fixture, `synthetic` with `identity: "unknown"` and `unknownReason: "adapter-callbacks"` when executable
 adapter callbacks are present (their opposite decisions cannot share a claimed digest), `recorded` with the SHA-256 of

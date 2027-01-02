@@ -19,7 +19,7 @@ import {
   strictObject,
   string,
   union
-} from "./chunk-2UPJXCU7.js";
+} from "./chunk-4TLFLV3Z.js";
 
 // src/manifest/owner.ts
 var SCHEME_QUALIFIED = /^[a-z][a-z0-9+.-]*:\S+$/;

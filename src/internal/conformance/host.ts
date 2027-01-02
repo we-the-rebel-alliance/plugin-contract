@@ -40,6 +40,7 @@ import {
   mcpMutationFindings,
   missingSyntheticFixtureFinding,
   providerDependency,
+  syntheticAccountMethod,
   syntheticEffectFindings,
   syntheticFixtureProblem,
 } from "./synthetic-checks.ts"
@@ -269,7 +270,14 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...askEffects.findings)
     let effectChecks: readonly string[] = []
     if (fixture !== undefined) {
-      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence)
+      const syntheticMethod = syntheticAccountMethod(manifest)
+      const collision =
+        options.realAccounts === true &&
+        manifest.accounts !== undefined &&
+        aliases.length >= 2 &&
+        syntheticMethod !== undefined &&
+        syntheticMethod === accountMethodFor(manifest, options.accountMethod)
+      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence, { distinguishAccountProbes: collision })
       findings.push(...effects.findings)
       effectChecks = effects.checks
       const mcp = await mcpMutationFindings(manifest, run, fixture, aliases, evidence)
@@ -1205,6 +1213,13 @@ export async function grantAliasFindings(
   return findings
 }
 
+/** The method the real host account envelope probe selects, when one exists. */
+function accountMethodFor(manifest: Manifest, preferred?: string): string | undefined {
+  return preferred !== undefined && manifest.methods[preferred]?.accounts === "optional"
+    ? preferred
+    : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"))
+}
+
 /** Two aliases, on the running plugin: a missing account and an unknown one are the contract's refusals. */
 export async function accountFindings(
   manifest: Manifest,
@@ -1218,7 +1233,7 @@ export async function accountFindings(
   evidence?: EvidenceSink,
 ): Promise<Finding[]> {
   if (manifest.accounts === undefined || aliases.length < 2) return []
-  const method = preferred !== undefined && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"))
+  const method = accountMethodFor(manifest, preferred)
   if (method === undefined) return []
   const findings: Finding[] = []
   const recordStep = (beforeFindings: number, probe: string, path: string, before: ReturnType<typeof runtimeSnapshot>, cause?: ReturnType<typeof causeFromReason>, reason?: string, failureCode?: string): void => {
