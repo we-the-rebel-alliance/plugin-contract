@@ -245,6 +245,8 @@ export interface ExecutionJournal {
     /** Recheck the full fresh binding against a stored plan without changing its state. */
     check(planId: string, context: ExecutionClaimContext): ExecutionOk;
     release(reservation: ExecutionReservation): void;
+    /** Permanently close an exact pending reservation without claiming, consuming a grant or dispatching. */
+    refuse(reservation: ExecutionReservation): ExecutionOk;
     claim(reservation: ExecutionReservation, options?: {
         readonly grant?: GrantClaims | undefined;
     }): ExecutionClaimOutcome;

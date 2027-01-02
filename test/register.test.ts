@@ -1205,7 +1205,7 @@ describe("register: door 3", () => {
     )
   })
 
-  test("under access: ask-changes, a non-read RPC commit asks freshly and a denied ask leaves the plan committable; under access: all it runs by default", async () => {
+  test("under access: ask-changes, a non-read RPC commit asks freshly and an unclassified gate failure leaves the plan committable; under access: all it runs by default", async () => {
     const hAll = makeHarness({ answerAsks: false })
     await hAll.register( demo, handlers())
     hAll.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
@@ -1226,7 +1226,7 @@ describe("register: door 3", () => {
     assert.deepEqual(await h.rpc.call("demo", "send_message", { sessionID: "s1", input }), { sent: true })
   })
 
-  test("a declined ask releases the plan", async () => {
+  test("an unclassified permission failure releases the plan for another review", async () => {
     const h = makeHarness({ answerAsks: false })
     await h.register( demo, handlers())
     h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "ask" }]

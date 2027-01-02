@@ -173,6 +173,13 @@ export function refusalOf(error: unknown): Refusal | undefined {
   })
 }
 
+/** Only explicit host decisions are terminal; cancellation and unknown failures are not decisions. */
+export function isFinalPermissionDecision(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const tag = (error as Record<string, unknown>)["_tag"]
+  return tag === "Permission.DeclinedError" || tag === "Permission.CorrectedError"
+}
+
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
 export function permissionRefusal(error: unknown, what: string): Refusal {
   const own = refusalOf(error)

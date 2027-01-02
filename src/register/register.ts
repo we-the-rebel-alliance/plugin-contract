@@ -294,6 +294,7 @@ function createLazyExecutionJournal(
     planHasSecret: (planId) => ensure().planHasSecret(planId),
     check: (planId, context) => ensure().check(planId, context),
     release: (reservation) => ensure().release(reservation),
+    refuse: (reservation) => ensure().refuse(reservation),
     claim: (reservation, options) => ensure().claim(reservation, options),
     measurementRequest: (claim, phase) => ensure().measurementRequest(claim, phase),
     beginDispatch: (claim, options) => ensure().beginDispatch(claim, options),

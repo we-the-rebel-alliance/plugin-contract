@@ -18312,6 +18312,7 @@ function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the
     check: unavailable,
     release: () => {
     },
+    refuse: unavailable,
     claim: unavailable,
     measurementRequest: unavailable,
     beginDispatch: unavailable,
@@ -18820,6 +18821,24 @@ function openExecutionJournal(options) {
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) return;
         update("UPDATE executions SET state = 'planned', claimant = NULL, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ? AND state = 'reserved' AND claimant = ? AND claim_epoch = ?", at, reservation.planId, reservation.claimant, reservation.epoch);
       });
+    },
+    refuse(reservation) {
+      const outcome = transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", "the plan is no longer available", "Preview again if the person wants a different action.");
+        if (reservation.replay || row.state !== "reserved" || row.dispatched !== 0 || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          return refuse("PLAN_USED", "the reservation is stale or no longer pending", "Use an authorised status lookup.");
+        }
+        markFailed(row, at, {
+          code: "PERMISSION_DENIED",
+          what: "the person declined or corrected the pending action",
+          next: "Do not repeat this plan. Ask the person what they would like to do instead."
+        });
+        return { ok: true };
+      });
+      if (outcome.ok) checkpointTruncate();
+      return outcome;
     },
     claim(reservation, claimOptions = {}) {
       const grant = claimOptions.grant;
@@ -20340,6 +20359,11 @@ function refusalOf(error2) {
     ...retryAfterSec === void 0 ? {} : { retryAfterSec },
     ...nothingWritten ? { nothingWritten: true } : {}
   });
+}
+function isFinalPermissionDecision(error2) {
+  if (typeof error2 !== "object" || error2 === null) return false;
+  const tag = error2["_tag"];
+  return tag === "Permission.DeclinedError" || tag === "Permission.CorrectedError";
 }
 function permissionRefusal(error2, what) {
   const own2 = refusalOf(error2);
@@ -23089,6 +23113,27 @@ var init_invoke = __esm({
   }
 });
 
+// src/register/permission-decision.ts
+function closeRefusedPlan(environment, prepared) {
+  const reservation = prepared.reservation;
+  if (reservation === void 0 || reservation.replay) return;
+  deletePlanSecret(environment, reservation.planId);
+  let closed;
+  try {
+    closed = environment.execution.refuse(reservation);
+  } catch {
+    throw new RegisterError(refusal("UNAVAILABLE", "the declined plan could not be closed", "Do not retry this plan. Check its execution status before continuing."));
+  }
+  if (!closed.ok) throw new RegisterError(refusal(closed.code, closed.what, closed.next));
+}
+var init_permission_decision = __esm({
+  "src/register/permission-decision.ts"() {
+    "use strict";
+    init_errors3();
+    init_invoke();
+  }
+});
+
 // src/register/telemetry.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 function safeText(value, fallback) {
@@ -23763,6 +23808,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
   );
   const started = performance.now();
   let recorded = false;
+  let terminalDecision = false;
   try {
     if (!plain17(raw)) {
       throw new RegisterError(
@@ -23939,6 +23985,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       });
       if (!granted) trace.allowedBy = policyEffect === "ask" || fresh ? "ask" : "rule";
     } catch (error2) {
+      terminalDecision = isFinalPermissionDecision(error2);
+      if (terminalDecision) closeRefusedPlan(environment, prepared);
       throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
     } finally {
       if (fresh) {
@@ -23977,7 +24025,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error2) {
-    if (prepared?.reservation !== void 0) {
+    if (!terminalDecision && prepared?.reservation !== void 0) {
       try {
         environment.execution.release(prepared.reservation);
       } catch {
@@ -24058,6 +24106,7 @@ var init_rpc = __esm({
     init_manifest();
     init_assertions();
     init_errors3();
+    init_permission_decision();
     init_failure();
     init_invoke();
     init_telemetry3();
@@ -24138,6 +24187,7 @@ function toolRegistrations(environment, context, bus) {
       const started = performance.now();
       let effect = "allow";
       let recorded = false;
+      let terminalDecision = false;
       try {
         const hostPrincipal = await resolveHostPrincipal(environment, {
           sessionID: callContext.sessionID,
@@ -24185,6 +24235,10 @@ function toolRegistrations(environment, context, bus) {
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
+        } catch (error2) {
+          terminalDecision = isFinalPermissionDecision(error2);
+          if (terminalDecision) closeRefusedPlan(environment, prepared);
+          throw error2;
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);
@@ -24200,7 +24254,7 @@ function toolRegistrations(environment, context, bus) {
         const text3 = textAnswerOf(value);
         return text3 === void 0 ? { output: value, content: textOf2(value) } : { output: value, content: text3.content, ...text3.metadata === void 0 ? {} : { metadata: text3.metadata } };
       } catch (error2) {
-        if (prepared?.reservation !== void 0) {
+        if (!terminalDecision && prepared?.reservation !== void 0) {
           try {
             environment.execution.release(prepared.reservation);
           } catch {
@@ -24240,6 +24294,7 @@ var init_tools = __esm({
     "use strict";
     init_assertions();
     init_errors3();
+    init_permission_decision();
     init_invoke();
     init_rpc();
     init_access();
@@ -24861,6 +24916,7 @@ function createLazyExecutionJournal(open2, meta3) {
     planHasSecret: (planId) => ensure().planHasSecret(planId),
     check: (planId, context) => ensure().check(planId, context),
     release: (reservation) => ensure().release(reservation),
+    refuse: (reservation) => ensure().refuse(reservation),
     claim: (reservation, options) => ensure().claim(reservation, options),
     measurementRequest: (claim2, phase) => ensure().measurementRequest(claim2, phase),
     beginDispatch: (claim2, options) => ensure().beginDispatch(claim2, options),

@@ -472,6 +472,8 @@ export interface ExecutionJournal {
   /** Recheck the full fresh binding against a stored plan without changing its state. */
   check(planId: string, context: ExecutionClaimContext): ExecutionOk
   release(reservation: ExecutionReservation): void
+  /** Permanently close an exact pending reservation without claiming, consuming a grant or dispatching. */
+  refuse(reservation: ExecutionReservation): ExecutionOk
   claim(reservation: ExecutionReservation, options?: { readonly grant?: GrantClaims | undefined }): ExecutionClaimOutcome
   /** Build the exact host measurement request bound to this claim, plan, binding, approved bound and ceiling. */
   measurementRequest(claim: ExecutionClaim, phase?: "preflight" | "result"): { readonly ok: true; readonly request: HostMeasurementRequest } | ExecutionRefusal
@@ -1494,6 +1496,7 @@ export function openUnavailableExecutionJournal(
     planHasSecret: () => false,
     check: unavailable,
     release: () => {},
+    refuse: unavailable,
     claim: unavailable,
     measurementRequest: unavailable,
     beginDispatch: unavailable,
@@ -2035,6 +2038,25 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) return
         update("UPDATE executions SET state = 'planned', claimant = NULL, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ? AND state = 'reserved' AND claimant = ? AND claim_epoch = ?", at, reservation.planId, reservation.claimant, reservation.epoch)
       })
+    },
+    refuse(reservation: ExecutionReservation): ExecutionOk {
+      const outcome = transaction((): ExecutionOk => {
+        const at = now()
+        const row = rowOf(reservation.planId)
+        if (row === undefined) return refuse("PLAN_INVALID", "the plan is no longer available", "Preview again if the person wants a different action.")
+        if (reservation.replay || row.state !== "reserved" || row.dispatched !== 0 ||
+          row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          return refuse("PLAN_USED", "the reservation is stale or no longer pending", "Use an authorised status lookup.")
+        }
+        markFailed(row, at, {
+          code: "PERMISSION_DENIED",
+          what: "the person declined or corrected the pending action",
+          next: "Do not repeat this plan. Ask the person what they would like to do instead.",
+        })
+        return { ok: true }
+      })
+      if (outcome.ok) checkpointTruncate()
+      return outcome
     },
     claim(reservation: ExecutionReservation, claimOptions: { readonly grant?: GrantClaims | undefined } = {}): ExecutionClaimOutcome {
       const grant = claimOptions.grant

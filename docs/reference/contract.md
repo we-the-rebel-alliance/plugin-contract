@@ -476,6 +476,10 @@ cost bound, host ceiling, policy, input, expiry or revoked authority requires a 
 content of a preview is deleted when its commit ends, or after it has expired unused. A preview may hand its commit a
 `secret` that is kept in memory only, and an input whose schema marks any field `writeOnly: true` enters the stored
 digest and direct grant receipt only as one marker under a random key. [Retention and deletion](execution.md#retention-and-deletion) has the times, the limits and an example.
+An explicit host `Permission.DeclinedError` or `Permission.CorrectedError` closes the pending
+plan as `failed` before returning, without a grant claim or dispatch. The preview and in-memory
+secret are discarded. Cancellation and unknown gate failures release the reservation for another
+review. A failed refusal write keeps the reservation fenced rather than making it retryable.
 Each plan has one authoritative durable owner: the
 registered plugin door creates and owns its plan; when the host adapter shares that journal it joins only the identical
 matching plan idempotently and never performs a second insert, reserve, claim, dispatch or completion. Standalone host

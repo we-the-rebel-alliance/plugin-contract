@@ -139,7 +139,7 @@ export interface CallEnvironment {
 const PLAN_SECRET_MAX = 1_000
 const MIN_SECRET_SEARCH_LENGTH = 8
 
-function deletePlanSecret(environment: CallEnvironment, planId: string): void {
+export function deletePlanSecret(environment: CallEnvironment, planId: string): void {
   const held = environment.planSecrets.get(planId)
   if (held?.timer !== undefined) clearTimeout(held.timer)
   environment.planSecrets.delete(planId)
