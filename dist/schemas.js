@@ -1,10 +1,11 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import "./chunks/chunk-ECEAYW5Z.js";
 import {
+  SYNC_OBSERVATION_DISCOVERY_SCHEMA,
   SYNC_OBSERVATION_REQUEST_SCHEMA,
   SYNC_OBSERVATION_SCHEMA,
   SYNC_OBSERVATION_SNAPSHOT_SCHEMA
-} from "./chunks/chunk-ZQNHN5VJ.js";
+} from "./chunks/chunk-XLIUNM5A.js";
 import {
   HINT_SCHEMA
 } from "./chunks/chunk-EKNQXUD2.js";
@@ -109,6 +110,7 @@ var SCHEMAS = [
   HOST_WORK_ENVELOPE_SCHEMA,
   HOST_WORK_WAITING_SCHEMA,
   HOST_WORK_RESULT_SCHEMA,
+  SYNC_OBSERVATION_DISCOVERY_SCHEMA,
   SYNC_OBSERVATION_REQUEST_SCHEMA,
   SYNC_OBSERVATION_SNAPSHOT_SCHEMA,
   SYNC_OBSERVATION_SCHEMA,

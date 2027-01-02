@@ -19,7 +19,8 @@
               "type": "string",
               "enum": [
                 "running",
-                "degraded"
+                "degraded",
+                "sign_in_required"
               ]
             },
             "observedAt": {
@@ -76,7 +77,6 @@
               "enum": [
                 "inactive",
                 "uninitialised",
-                "sign_in_required",
                 "unknown"
               ]
             },

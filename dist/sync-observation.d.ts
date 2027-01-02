@@ -1,5 +1,12 @@
 export declare const SYNC_OBSERVATION_LIMIT = 1024;
 export declare const SYNC_OBSERVATION_TTL_MS = 45000;
+export declare const SYNC_OBSERVATION_DISCOVERY_SCHEMA: import("./internal/checked.js").Validator<{
+    version: 1;
+    scopes: {
+        plugin: string;
+        scope: string;
+    }[];
+}>;
 export declare const SYNC_OBSERVATION_REQUEST_SCHEMA: import("./internal/checked.js").Validator<{
     version: 1;
     scope: string;
@@ -8,7 +15,7 @@ export declare const SYNC_OBSERVATION_SNAPSHOT_SCHEMA: import("./internal/checke
     binding: string;
     status: {
         version: 1;
-        state: "running" | "degraded";
+        state: "running" | "degraded" | "sign_in_required";
         observedAt: number;
         lastPassAt: number | null;
         waiting: number;
@@ -16,22 +23,24 @@ export declare const SYNC_OBSERVATION_SNAPSHOT_SCHEMA: import("./internal/checke
         storageFull: boolean;
     } | {
         version: 1;
-        state: "unknown" | "inactive" | "uninitialised" | "sign_in_required";
+        state: "unknown" | "inactive" | "uninitialised";
         observedAt: number;
     };
 }>;
 export declare const SYNC_OBSERVATION_SCHEMA: import("./internal/checked.js").Validator<{
     version: 1;
-    state: "running" | "degraded";
+    state: "running" | "degraded" | "sign_in_required";
     observedAt: number;
     lastPassAt: number | null;
     waiting: number;
     approvals: number;
     storageFull: boolean;
+    ageMs: number;
 } | {
     version: 1;
-    state: "unknown" | "inactive" | "uninitialised" | "sign_in_required";
+    state: "unknown" | "inactive" | "uninitialised";
     observedAt: number;
+    ageMs: number;
 } | {
     version: 1;
     state: "unavailable" | "stale" | "unsupported";
