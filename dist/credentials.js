@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.5. Built by scripts/build.mjs; do not edit.
 import {
   CONNECTOR_TOKEN_AUTH_ENV,
   CONNECTOR_TOKEN_URL_ENV,
@@ -18,11 +18,11 @@ import {
   resolveCredential,
   resourceToken,
   serviceRead
-} from "./chunks/chunk-OEGEIO4J.js";
-import "./chunks/chunk-L5LIVR7G.js";
-import "./chunks/chunk-IGIPZYRA.js";
-import "./chunks/chunk-C5BCA6AI.js";
-import "./chunks/chunk-YDSBVU62.js";
+} from "./chunks/chunk-4HO4TIBS.js";
+import "./chunks/chunk-H3HBSYJT.js";
+import "./chunks/chunk-F3EFK46C.js";
+import "./chunks/chunk-CSMAKQTV.js";
+import "./chunks/chunk-ZLNFUV2W.js";
 export {
   CONNECTOR_TOKEN_AUTH_ENV,
   CONNECTOR_TOKEN_URL_ENV,

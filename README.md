@@ -95,7 +95,7 @@ on it under a person's grant.
 Node 22 or later. Install a verified v2 package and ask the kit for its host target. The tag example applies after publication:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.8.4
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.5
 npx plugin-kit hosts
 ```
 
