@@ -1607,6 +1607,7 @@ function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the
     check: unavailable,
     release: () => {
     },
+    refuse: unavailable,
     claim: unavailable,
     measurementRequest: unavailable,
     beginDispatch: unavailable,
@@ -2116,6 +2117,24 @@ function openExecutionJournal(options) {
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) return;
         update("UPDATE executions SET state = 'planned', claimant = NULL, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ? AND state = 'reserved' AND claimant = ? AND claim_epoch = ?", at, reservation.planId, reservation.claimant, reservation.epoch);
       });
+    },
+    refuse(reservation) {
+      const outcome = transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", "the plan is no longer available", "Preview again if the person wants a different action.");
+        if (reservation.replay || row.state !== "reserved" || row.dispatched !== 0 || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          return refuse("PLAN_USED", "the reservation is stale or no longer pending", "Use an authorised status lookup.");
+        }
+        markFailed(row, at, {
+          code: "PERMISSION_DENIED",
+          what: "the person declined or corrected the pending action",
+          next: "Do not repeat this plan. Ask the person what they would like to do instead."
+        });
+        return { ok: true };
+      });
+      if (outcome.ok) checkpointTruncate();
+      return outcome;
     },
     claim(reservation, claimOptions = {}) {
       const grant = claimOptions.grant;
@@ -2722,6 +2741,11 @@ function refusalOf(error) {
     ...retryAfterSec === void 0 ? {} : { retryAfterSec },
     ...nothingWritten ? { nothingWritten: true } : {}
   });
+}
+function isFinalPermissionDecision(error) {
+  if (typeof error !== "object" || error === null) return false;
+  const tag = error["_tag"];
+  return tag === "Permission.DeclinedError" || tag === "Permission.CorrectedError";
 }
 function permissionRefusal(error, what) {
   const own = refusalOf(error);
@@ -3535,6 +3559,7 @@ export {
   declined,
   refuse2 as refuse,
   refusalOf,
+  isFinalPermissionDecision,
   permissionRefusal,
   attachInputProblem,
   inputProblemOf,

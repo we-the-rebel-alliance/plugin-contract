@@ -4,6 +4,12 @@ Releases are regular GitHub Releases on the plain deterministic `vX.Y.Z` line (D
 `github:we-the-rebel-alliance/plugin-contract#v<version>`. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Explicit host declines and corrections durably close pending plans across tool, Code Mode and
+  RPC calls. Cancellation remains retryable. Refusal clears the preview without consuming a
+  grant or dispatching a handler, and a persistence failure keeps the reservation fenced.
+
 ## [0.8.4] - 2026-12-30
 
 **Page/manifest field changes:** none. No new field is added to any page or manifest schema.

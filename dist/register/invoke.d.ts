@@ -79,6 +79,7 @@ export interface CallEnvironment {
         readonly timer?: ReturnType<typeof setTimeout> | undefined;
     }>;
 }
+export declare function deletePlanSecret(environment: CallEnvironment, planId: string): void;
 export declare function clearPlanSecrets(planSecrets: Map<string, {
     readonly value: unknown;
     readonly expiresAt: number;

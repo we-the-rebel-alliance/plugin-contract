@@ -16,6 +16,7 @@ import {
   hostPrincipalBinding,
   immutableHostInput,
   inputProblemOf,
+  isFinalPermissionDecision,
   isNothingWritten,
   measureHostExecution,
   openExecutionJournal,
@@ -28,7 +29,7 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-4LBPV5IC.js";
+} from "./chunks/chunk-PORPF7Y4.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1844,6 +1845,20 @@ function toolCall(context, door, trace) {
   };
 }
 
+// src/register/permission-decision.ts
+function closeRefusedPlan(environment, prepared) {
+  const reservation = prepared.reservation;
+  if (reservation === void 0 || reservation.replay) return;
+  deletePlanSecret(environment, reservation.planId);
+  let closed;
+  try {
+    closed = environment.execution.refuse(reservation);
+  } catch {
+    throw new RegisterError(refusal("UNAVAILABLE", "the declined plan could not be closed", "Do not retry this plan. Check its execution status before continuing."));
+  }
+  if (!closed.ok) throw new RegisterError(refusal(closed.code, closed.what, closed.next));
+}
+
 // src/register/telemetry.ts
 import { randomUUID } from "node:crypto";
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2530,6 +2545,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
   );
   const started = performance.now();
   let recorded = false;
+  let terminalDecision = false;
   try {
     if (!plain3(raw)) {
       throw new RegisterError(
@@ -2706,6 +2722,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       });
       if (!granted) trace.allowedBy = policyEffect === "ask" || fresh ? "ask" : "rule";
     } catch (error) {
+      terminalDecision = isFinalPermissionDecision(error);
+      if (terminalDecision) closeRefusedPlan(environment, prepared);
       throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`));
     } finally {
       if (fresh) {
@@ -2744,7 +2762,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
-    if (prepared?.reservation !== void 0) {
+    if (!terminalDecision && prepared?.reservation !== void 0) {
       try {
         environment.execution.release(prepared.reservation);
       } catch {
@@ -2862,6 +2880,7 @@ function toolRegistrations(environment, context, bus) {
       const started = performance.now();
       let effect = "allow";
       let recorded = false;
+      let terminalDecision = false;
       try {
         const hostPrincipal = await resolveHostPrincipal(environment, {
           sessionID: callContext.sessionID,
@@ -2909,6 +2928,10 @@ function toolRegistrations(environment, context, bus) {
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
+        } catch (error) {
+          terminalDecision = isFinalPermissionDecision(error);
+          if (terminalDecision) closeRefusedPlan(environment, prepared);
+          throw error;
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);
@@ -2924,7 +2947,7 @@ function toolRegistrations(environment, context, bus) {
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
-        if (prepared?.reservation !== void 0) {
+        if (!terminalDecision && prepared?.reservation !== void 0) {
           try {
             environment.execution.release(prepared.reservation);
           } catch {
@@ -3579,6 +3602,7 @@ function createLazyExecutionJournal(open, meta) {
     planHasSecret: (planId) => ensure().planHasSecret(planId),
     check: (planId, context) => ensure().check(planId, context),
     release: (reservation) => ensure().release(reservation),
+    refuse: (reservation) => ensure().refuse(reservation),
     claim: (reservation, options) => ensure().claim(reservation, options),
     measurementRequest: (claim, phase) => ensure().measurementRequest(claim, phase),
     beginDispatch: (claim, options) => ensure().beginDispatch(claim, options),

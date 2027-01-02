@@ -3,7 +3,8 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { declined, inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
+import { declined, inputProblemOf, isFinalPermissionDecision, permissionRefusal, RegisterError } from "./errors.ts"
+import { closeRefusedPlan } from "./permission-decision.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
@@ -122,6 +123,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
       const started = performance.now()
       let effect: "allow" | "deny" | "ask" = "allow"
       let recorded = false
+      let terminalDecision = false
       try {
         const hostPrincipal = await resolveHostPrincipal(environment, {
           sessionID: callContext.sessionID,
@@ -170,6 +172,10 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id },
           })
+        } catch (error) {
+          terminalDecision = isFinalPermissionDecision(error)
+          if (terminalDecision) closeRefusedPlan(environment, prepared)
+          throw error
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id)
@@ -188,7 +194,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
           ? { output: value, content: textOf(value) }
           : { output: value, content: text.content, ...(text.metadata === undefined ? {} : { metadata: text.metadata }) }
       } catch (error) {
-        if (prepared?.reservation !== undefined) {
+        if (!terminalDecision && prepared?.reservation !== undefined) {
           try {
             environment.execution.release(prepared.reservation)
           } catch {

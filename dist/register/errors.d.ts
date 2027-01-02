@@ -58,6 +58,8 @@ export declare function refuse(code: ErrorCode, what: string, next: string, deta
  * undefined, so the caller's fallback is `UNAVAILABLE`; a sign-in must use the table's `NEEDS_SIGN_IN`.
  */
 export declare function refusalOf(error: unknown): Refusal | undefined;
+/** Only explicit host decisions are terminal; cancellation and unknown failures are not decisions. */
+export declare function isFinalPermissionDecision(error: unknown): boolean;
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
 export declare function permissionRefusal(error: unknown, what: string): Refusal;
 /** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060, #206). */

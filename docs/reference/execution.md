@@ -168,6 +168,12 @@ principal, tenant, credential, policy, authority, targets, effects, expiries, in
 it never overwrites the stored plan or changes its owner. `planOwner(planId)` exposes that owner to the host adapter so
 only the owner reserves, claims, begins dispatch and completes the execution.
 
+`refuse(reservation)` closes an exact pending reservation as `failed` without claiming a grant
+or starting dispatch. It clears the preview and fences the reservation. Stale reservations,
+completed replays and dispatched executions cannot be changed by this operation. The register
+uses it for explicit host declines and corrections across tool, Code Mode and RPC calls.
+Cancellation releases the reservation instead. A refusal persistence failure keeps it reserved.
+
 `status(planId, context)` is an independent read-only lookup. It does not run a handler. The fresh context must match
 the bound package, plugin, manifest, action/method pair, consumer, account, principal, tenant, credential and authority.
 A wrong principal, consumer or account is refused with `PERMISSION_DENIED`; a revoked or changed authority returns the

@@ -10,7 +10,8 @@ import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } f
 import { confirmationRule } from "../execution.ts"
 import { canonicalJson, type JsonSchema, type Manifest, type SourceDailyLimit, type SourceItem } from "../manifest.ts"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { attachInputProblem, declined, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { attachInputProblem, declined, inputProblemOf, isFinalPermissionDecision, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { closeRefusedPlan } from "./permission-decision.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
@@ -384,6 +385,7 @@ async function invoke(
   )
   const started = performance.now()
   let recorded = false
+  let terminalDecision = false
   try {
     if (!plain(raw)) {
       throw new RegisterError(
@@ -580,6 +582,8 @@ async function invoke(
       })
       if (!granted) trace.allowedBy = policyEffect === "ask" || fresh ? "ask" : "rule"
     } catch (error) {
+      terminalDecision = isFinalPermissionDecision(error)
+      if (terminalDecision) closeRefusedPlan(environment, prepared)
       throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
     } finally {
       if (fresh) {
@@ -617,7 +621,7 @@ async function invoke(
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
-    if (prepared?.reservation !== undefined) {
+    if (!terminalDecision && prepared?.reservation !== undefined) {
       try {
         environment.execution.release(prepared.reservation)
       } catch {

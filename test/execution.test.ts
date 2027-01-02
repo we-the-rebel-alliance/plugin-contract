@@ -65,6 +65,48 @@ const basePlan = {
 
 const baseInput = { text: "hello", note: "note-1" }
 
+test("refusal closes only its exact pending reservation and never changes a dispatched execution", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "execution-refusal-"))
+  const journal = openExecutionJournal({ path: join(directory, "journal.sqlite") })
+  const binding = { ...baseBinding, effects: ["local"] }
+  const context = contextOf(binding) as never
+  const reserve = (planId: string): ExecutionReservation => {
+    const result = journal.reserve(planId, context)
+    assert.ok(result.ok)
+    return result.reservation
+  }
+  try {
+    assert.ok(journal.recordPlan({ ...binding, planId: "refused", input: baseInput, plan: basePlan }).ok)
+    const stale = reserve("refused")
+    journal.release(stale)
+    const current = reserve("refused")
+    assert.equal(journal.refuse(stale).ok, false)
+    assert.equal(journal.refuse({ ...current, replay: true }).ok, false)
+    assert.ok(journal.refuse(current).ok)
+    journal.release(current)
+    assert.equal(journal.claim(current).ok, false)
+    const again = journal.reserve("refused", context)
+    assert.ok(!again.ok)
+    assert.equal(again.code, "PLAN_USED")
+
+    assert.ok(journal.recordPlan({ ...binding, planId: "dispatched", input: baseInput, plan: basePlan }).ok)
+    const pending = reserve("dispatched")
+    const claim = journal.claim(pending)
+    assert.ok(claim.ok && claim.kind === "executing")
+    assert.ok(journal.beginDispatch(claim.claim).ok)
+    assert.equal(journal.refuse(pending).ok, false)
+    assert.ok(journal.complete(claim.claim, { sent: true }).ok)
+    const replay = reserve("dispatched")
+    assert.equal(replay.replay, true)
+    assert.equal(journal.refuse(replay).ok, false)
+    const completed = journal.claim(replay)
+    assert.ok(completed.ok && completed.kind === "replayed")
+  } finally {
+    journal.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 function contextOf(binding: ExecutionBinding, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const merged = { ...binding, ...overrides } as Record<string, unknown>
   return {
