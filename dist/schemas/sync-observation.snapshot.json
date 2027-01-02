@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "binding": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "const": 1
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "degraded"
+              ]
+            },
+            "observedAt": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 8640000000000000
+            },
+            "lastPassAt": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 8640000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "waiting": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "approvals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "storageFull": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "version",
+            "state",
+            "observedAt",
+            "lastPassAt",
+            "waiting",
+            "approvals",
+            "storageFull"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "const": 1
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "inactive",
+                "uninitialised",
+                "sign_in_required",
+                "unknown"
+              ]
+            },
+            "observedAt": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 8640000000000000
+            }
+          },
+          "required": [
+            "version",
+            "state",
+            "observedAt"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "binding",
+    "status"
+  ],
+  "additionalProperties": false
+}

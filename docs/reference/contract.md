@@ -570,6 +570,13 @@ Nudges carry no content. An app re-reads through door 3.
   declared `operations` are the only provider operations it may assert, and a consumer cannot supply or widen them. The
   owner id a host keys its cache on, and `$me` resolves to, is `owner.id`.
 
+### Passive sync observations
+
+The optional [sync observation](sync-observation.md) capability is independent of the doors in section 9.
+Only the host can expose it. The host checks the authenticated account, Computer, location and configuration
+before and after reading an existing local snapshot. Discovery and observation must leave a sleeping host asleep.
+Session rules and the permissions of `status`, `probe` and every agent method are unchanged.
+
 ## 12. Errors
 
 Every failure reads `CODE: What happened. Next step: What to do.` One table:

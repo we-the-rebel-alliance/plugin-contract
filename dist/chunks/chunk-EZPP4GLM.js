@@ -8682,6 +8682,7 @@ export {
   ZodISOTime,
   ZodISODuration,
   number2 as number,
+  int,
   boolean2 as boolean,
   _null3 as _null,
   unknown,

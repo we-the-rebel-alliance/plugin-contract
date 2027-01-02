@@ -5,7 +5,7 @@ import {
 } from "./chunks/chunk-SCMDOZ45.js";
 import {
   parsePresentation
-} from "./chunks/chunk-BAER5QII.js";
+} from "./chunks/chunk-67VYUSJ6.js";
 import "./chunks/chunk-5MUHJSGO.js";
 import {
   DOC_FILES,
@@ -23,35 +23,35 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-GTIMDTAV.js";
+} from "./chunks/chunk-T77XCHBD.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
-import "./chunks/chunk-PKCVU5OW.js";
+import "./chunks/chunk-BUT353RS.js";
 import "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-XKOAA2UF.js";
-import "./chunks/chunk-5E4HDGAO.js";
-import "./chunks/chunk-GDK5LUBN.js";
-import "./chunks/chunk-GROS6JRZ.js";
-import "./chunks/chunk-KLDYWWE6.js";
+import "./chunks/chunk-2FIL46OM.js";
+import "./chunks/chunk-CSMJG2JS.js";
+import "./chunks/chunk-MA77A4FT.js";
+import "./chunks/chunk-BLKSCPRR.js";
+import "./chunks/chunk-WFE2H53T.js";
 import {
   TELEMETRY_EVENT_SCHEMA,
   toOtlpExportRequest,
   toOtlpLogRecord,
   validateCollectorAddress
-} from "./chunks/chunk-2HYOMBZT.js";
+} from "./chunks/chunk-XPOTL2QW.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-V3T7KZXA.js";
-import "./chunks/chunk-6IW6MCE7.js";
-import "./chunks/chunk-D2G3UR3D.js";
+} from "./chunks/chunk-RW3R2E4F.js";
+import "./chunks/chunk-PX3LYNLV.js";
+import "./chunks/chunk-O7GMSOU4.js";
 import "./chunks/chunk-OEGEIO4J.js";
 import "./chunks/chunk-L5LIVR7G.js";
 import "./chunks/chunk-APLWWAYC.js";
 import {
   eventHash
-} from "./chunks/chunk-LIVEREO5.js";
+} from "./chunks/chunk-HMXZL5YX.js";
 import {
   TESTED_OPENCODE
 } from "./chunks/chunk-IGIPZYRA.js";
@@ -62,9 +62,9 @@ import {
 import "./chunks/chunk-6KQAGICJ.js";
 import {
   manifestHash
-} from "./chunks/chunk-CNJQ3PVG.js";
-import "./chunks/chunk-X56YRRWL.js";
-import "./chunks/chunk-2UPJXCU7.js";
+} from "./chunks/chunk-IQBLFXNI.js";
+import "./chunks/chunk-FXZCQFHI.js";
+import "./chunks/chunk-EZPP4GLM.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/kit/cli.ts
