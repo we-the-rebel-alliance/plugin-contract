@@ -1,12 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-BTAYDRYT.js";
+} from "./chunk-6IW6MCE7.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-3EJZFCFL.js";
+} from "./chunk-D2G3UR3D.js";
 import {
   surrogateProblem
 } from "./chunk-APLWWAYC.js";
@@ -19,7 +19,7 @@ import {
   dailyLimitSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-JPGWPOYA.js";
+} from "./chunk-LIVEREO5.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -53,10 +53,10 @@ import {
 import {
   canonicalJson,
   manifestHash
-} from "./chunk-GYVQNE47.js";
+} from "./chunk-CNJQ3PVG.js";
 import {
   fromJSONSchema
-} from "./chunk-NVG2HKHF.js";
+} from "./chunk-X56YRRWL.js";
 import {
   _enum,
   array,
@@ -71,7 +71,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-4TLFLV3Z.js";
+} from "./chunk-2UPJXCU7.js";
 
 // src/manifest/category.ts
 function resolveSourceCategory(source2) {
