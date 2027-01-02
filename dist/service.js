@@ -1,19 +1,19 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.5. Built by scripts/build.mjs; do not edit.
 import {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,
   SERVICE_TICKET_AUTH_ENV,
   SERVICE_TICKET_URL_ENV,
   createServiceTicketAccessor,
   serviceTicket
-} from "./chunks/chunk-TG33T56H.js";
-import "./chunks/chunk-L5LIVR7G.js";
+} from "./chunks/chunk-JDMYNOJY.js";
+import "./chunks/chunk-H3HBSYJT.js";
 import {
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_PROTOCOL
-} from "./chunks/chunk-IGIPZYRA.js";
-import "./chunks/chunk-C5BCA6AI.js";
-import "./chunks/chunk-YDSBVU62.js";
+} from "./chunks/chunk-F3EFK46C.js";
+import "./chunks/chunk-CSMAKQTV.js";
+import "./chunks/chunk-ZLNFUV2W.js";
 export {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,
   SERVICE_CAPABILITIES,

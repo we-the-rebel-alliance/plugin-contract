@@ -6,6 +6,20 @@ Releases are regular GitHub Releases on the plain deterministic `vX.Y.Z` line (D
 
 ## [Unreleased]
 
+## [0.8.5] - 2027-01-02
+
+**Page/manifest field changes:** direct write methods can declare an optional `operationIdField`.
+The field names a bounded string input. It is unavailable on plans, commits and pass-through MCP tools.
+
+- A trusted host can offer passive sync observations through `./sync-observation`. Four closed
+  schemas cover discovery, requests, private snapshots and responses. The reader checks the
+  current binding before and after bounded local I/O. It discards expired samples and reports
+  their age only while fresh. The host supplies identity, authorisation and the protected store.
+- Direct writes that opt in to operation identity use opaque, plugin-local identifiers for retries.
+- Connection refusals can identify the intended site and account. A timed-out connection lookup
+  stops processing.
+- Conformance reports distinguish host checks from fixture evidence for each probe. Fixtures
+  can supply plugin options and control MCP status.
 - Explicit host declines and corrections durably close pending plans across tool, Code Mode and
   RPC calls. Cancellation remains retryable. Refusal clears the preview without consuming a
   grant or dispatching a handler, and a persistence failure keeps the reservation fenced.
