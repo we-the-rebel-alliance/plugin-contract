@@ -76,8 +76,9 @@ this file is silent, they decide.
 
 ## Docs
 
-Generated sections sit between `<!-- kit:start:… -->` and `<!-- kit:end:… -->` markers; edit the manifest, not the
-section. Hand-written text is plain English: short sentences, one term per concept.
+Generated sections sit between `<!-- generated:<section> -->` and `<!-- /generated:<section> -->` markers; edit the
+manifest, not the section. The sections are `capabilities`, `errors`, `configuration`, `accounts` and `automations`.
+Hand-written text is plain English: short sentences, one term per concept.
 
 ## Forbidden
 
@@ -85,3 +86,14 @@ section. Hand-written text is plain English: short sentences, one term per conce
 - Adding runtime dependencies, peer dependencies or lifecycle scripts.
 - Naming any app in code, manifest or docs, except in an `x-<app>` key.
 - Copying contract code into this repository.
+
+<!-- org-baseline:start -->
+## Organisation baseline
+
+- **House style:** British English, short sentences, zero contractions and zero em or en dashes in prose.
+- **Brand neutrality:** standalone platforms, services, plugins and contracts never name a client brand.
+- **Pull requests:** branch from `master`, keep one concern per pull request and pass `ci` before merge.
+- **No direct pushes or unapproved tags:** never push directly to `master` and never tag a release without approval.
+- **Secrets:** never commit, log or print credentials, tokens or private keys.
+- **Standards:** [repository-style.md](https://github.com/we-the-rebel-alliance/principles/blob/master/how-we-work/repository-style.md).
+<!-- org-baseline:end -->
